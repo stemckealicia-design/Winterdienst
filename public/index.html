@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Winterdienst – Wetter- und Gefahrenzentrale</title>
+  <meta name="theme-color" content="#14181d">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7" /></svg>
+      <div>
+        <h1>Wetter- und Gefahrenzentrale</h1>
+        <p class="sub" id="updated">Lade Daten…</p>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Bereiche">
+      <a href="#lage" data-tab="lage">Lage</a>
+      <a href="#prognose" data-tab="prognose">Prognose</a>
+      <a href="#nachrichten" data-tab="nachrichten">Nachrichten</a>
+      <a href="#verlauf" data-tab="verlauf">Verlauf</a>
+      <a href="#quellen" data-tab="quellen">Quellen</a>
+      <a href="#einstellungen" data-tab="einstellungen">Einstellungen</a>
+    </nav>
+  </header>
+
+  <div class="locbar" id="locbar" role="tablist" aria-label="Einsatzgebiete"></div>
+
+  <main id="main">
+    <section id="view-lage" class="view"></section>
+    <section id="view-prognose" class="view" hidden></section>
+    <section id="view-nachrichten" class="view" hidden></section>
+    <section id="view-verlauf" class="view" hidden></section>
+    <section id="view-quellen" class="view" hidden></section>
+    <section id="view-einstellungen" class="view" hidden></section>
+  </main>
+
+  <footer class="foot">
+    Entscheidungshilfe – ersetzt keine Kontrolle vor Ort und keine professionelle Einsatzentscheidung.
+    Datenbasis: Deutscher Wetterdienst (CC BY 4.0), Open-Meteo (CC BY 4.0) u. a. – siehe „Quellen“.
+  </footer>
+  <div id="tooltip" class="tooltip" hidden></div>
+</body>
+</html>

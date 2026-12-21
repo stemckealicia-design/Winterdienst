@@ -29,10 +29,14 @@ async function guarded(name, fn) {
 
 async function perLocation(source, fn) {
   for (const loc of db.listLocations({ activeOnly: true })) {
+    let marked = false;
+    // done(): Erfolg VOR der Neubewertung vermerken, damit die Bewertung die Quelle als aktuell sieht
+    const done = (dataTime) => { if (!marked) { db.markSource(source, loc.id, true, { dataTime: dataTime || null }); marked = true; } };
     try {
-      const dataTime = await fn(loc);
-      db.markSource(source, loc.id, true, { dataTime: dataTime || null });
+      const dataTime = await fn(loc, done);
+      done(dataTime);
     } catch (e) {
+      if (marked) { log(`[${source}] ${loc.name}: Fehler nach Abruf: ${e.message}`); continue; }
       db.markSource(source, loc.id, false, { error: e.message });
       log(`[${source}] ${loc.name}: ${e.message}`);
     }
@@ -41,7 +45,7 @@ async function perLocation(source, fn) {
 
 // ---------------------------------------------------------------- Jobs
 export async function jobWarnings() {
-  await perLocation('warnings', async (loc) => {
+  await perLocation('warnings', async (loc, done) => {
     let list; let src = 'wfs';
     try { list = await fetchWfsWarnings(loc); } catch (e) {
       log(`[warnings] WFS fehlgeschlagen (${e.message}), nutze Bright Sky`);
@@ -59,32 +63,36 @@ export async function jobWarnings() {
       if (!seen.has(w.id) || (w.expires && Date.parse(w.expires) < Date.now())) db.endWarning(w.id, loc.id);
     }
     db.saveSnapshot(loc.id, 'warnings_meta', { source: src, count: list.length });
+    done();
     await reassess(loc, 'warnings');
   });
 }
 
 export async function jobObservations() {
-  await perLocation('observations', async (loc) => {
+  await perLocation('observations', async (loc, done) => {
     const cur = await fetchCurrent(loc);
     db.saveSnapshot(loc.id, 'observations', cur);
+    done(cur.timestamp);
     await reassess(loc, 'observations');
     return cur.timestamp;
   });
 }
 
 export async function jobRadar() {
-  await perLocation('radar', async (loc) => {
+  await perLocation('radar', async (loc, done) => {
     const r = await fetchRadar(loc);
     db.saveSnapshot(loc.id, 'radar', r);
+    done(r.frames[0]?.time);
     await reassess(loc, 'radar');
     return r.frames[0]?.time;
   });
 }
 
 export async function jobModels() {
-  await perLocation('models', async (loc) => {
+  await perLocation('models', async (loc, done) => {
     const { series, elevation } = await fetchModels(loc);
     db.saveSnapshot(loc.id, 'models', { series, elevation });
+    done();
     await reassess(loc, 'models');
     return new Date().toISOString();
   });

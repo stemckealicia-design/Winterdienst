@@ -30,6 +30,7 @@ const H = 3600e3;
 const num = (x) => (x === null || x === undefined || Number.isNaN(x) ? null : x);
 const median = (a) => { const s = a.filter((x) => x !== null).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const round = (x, d = 1) => (x === null ? null : Math.round(x * 10 ** d) / 10 ** d);
+const de = (x) => (x === null || x === undefined ? '–' : String(round(x)).replace('.', ','));
 const down = (l) => LEVELS[Math.max(1, levelIndex(l) - 1)];
 const cap = (l, c) => LEVELS[Math.min(levelIndex(l), levelIndex(c))];
 
@@ -75,7 +76,10 @@ export function buildFamilySeries(modelSeries) {
 // ---------------------------------------------------------------------------
 // Stündliche Gefahrenerkennung für EINE Zeitreihe
 // ---------------------------------------------------------------------------
-export function detectHourly(s, settings, nowMs) {
+export function detectHourly(series, settings, nowMs) {
+  // fehlende Parameter (z. B. MOSMIX ohne Bodentemperatur) als leere Reihen ergänzen
+  const s = { ...series };
+  for (const f of FIELDS) if (!Array.isArray(s[f])) s[f] = s.times.map(() => null);
   const thr = settings.frostThresholdC ?? 0.5;
   const n = s.times.length;
   const t = s.times.map((x) => Date.parse(x));
@@ -107,18 +111,18 @@ export function detectHourly(s, settings, nowMs) {
     const depth = num(s.snowDepth[i]);
 
     // 1) Schneefall
-    if (S >= 0.1) hits.push({ hazard: 'snow', i, amount: S, reason: `${round(S)} cm Neuschnee/h bei ${round(T)} °C` });
+    if (S >= 0.1) hits.push({ hazard: 'snow', i, amount: S, reason: `${de(S)} cm Neuschnee/h bei ${de(T)} °C` });
 
     // 2) Eisregen / gefrierender Regen
     if ((code !== null && FZ_CODES.has(code) && P > 0) || (R >= 0.1 && T <= 0)) {
-      hits.push({ hazard: 'freezing_rain', i, reason: `Regen ${round(R)} mm/h bei Lufttemperatur ${round(T)} °C${code !== null && FZ_CODES.has(code) ? ' (Modell: gefrierender Regen)' : ''}` });
+      hits.push({ hazard: 'freezing_rain', i, reason: `Regen ${de(R)} mm/h bei Lufttemperatur ${de(T)} °C${code !== null && FZ_CODES.has(code) ? ' (Modell: gefrierender Regen)' : ''}` });
     } else if (R >= 0.1 && G !== null && G <= 0 && T <= 2) {
-      hits.push({ hazard: 'freezing_rain', i, reason: `Regen ${round(R)} mm/h auf gefrorenen Boden (${round(G)} °C)` });
+      hits.push({ hazard: 'freezing_rain', i, reason: `Regen ${de(R)} mm/h auf gefrorenen Boden (${de(G)} °C)` });
     }
 
     // 3) Überfrierende Nässe: zuvor nass bei Plusgraden, jetzt trocken und frostig
     if (P < 0.1 && wet6 >= 0.3 && maxT6 > thr && (T <= thr || (G !== null && G <= 0))) {
-      hits.push({ hazard: 'freezing_wet', i, reason: `${round(wet6)} mm Regen in 6 h, danach Abkühlung auf ${round(T)} °C${G !== null ? ` (Boden ${round(G)} °C)` : ''}` });
+      hits.push({ hazard: 'freezing_wet', i, reason: `${de(wet6)} mm Regen in 6 h, danach Abkühlung auf ${de(T)} °C${G !== null ? ` (Boden ${de(G)} °C)` : ''}` });
     }
 
     // 4) Reifglätte: klar/feucht, Taupunkt ≤ 0, Oberfläche ≤ 0, geringe Spreizung
@@ -126,24 +130,24 @@ export function detectHourly(s, settings, nowMs) {
     const surface = G ?? T - 1.5; // ohne Bodentemperatur: nächtliche Ausstrahlung grob abgeschätzt
     if (P < 0.1 && T <= 2 && Td !== null && Td <= 0 && surface <= 0 && ((spread !== null && spread <= 1.5) || (RH !== null && RH >= 92))
       && (G === null || Td >= G - 0.5) && (num(s.wind[i]) === null || s.wind[i] < 18)) {
-      hits.push({ hazard: 'hoarfrost', i, reason: `Taupunkt ${round(Td)} °C, Spreizung ${round(spread)} K, Oberfläche ≈ ${round(surface)} °C` });
+      hits.push({ hazard: 'hoarfrost', i, reason: `Taupunkt ${de(Td)} °C, Spreizung ${de(spread)} K, Oberfläche ≈ ${de(surface)} °C` });
     }
 
     // 5) Bodenfrost
     if ((G !== null && G <= 0) || (G === null && T <= thr)) {
-      hits.push({ hazard: 'ground_frost', i, reason: G !== null ? `Boden/Oberfläche ${round(G)} °C` : `Luft ${round(T)} °C (keine Bodentemp.)` });
+      hits.push({ hazard: 'ground_frost', i, reason: G !== null ? `Boden/Oberfläche ${de(G)} °C` : `Luft ${de(T)} °C (keine Bodentemp.)` });
     }
 
     // 6) Wiedergefrieren von Schmelzwasser
     const melt = lastSnow >= 0 ? meltAfterSnow : maxT12;
     if (((depth !== null && depth >= 0.005) || snowBefore >= 1) && melt >= 1 && T <= 0 && P < 0.1 && S < 0.1) {
-      hits.push({ hazard: 'refreeze', i, reason: `Schneedecke/Schmelzwasser (Tauwetter bis ${round(melt)} °C), jetzt ${round(T)} °C` });
+      hits.push({ hazard: 'refreeze', i, reason: `Schneedecke/Schmelzwasser (Tauwetter bis ${de(melt)} °C), jetzt ${de(T)} °C` });
     }
 
     // 7) Rascher Temperaturabfall
     if (i >= 6) {
       const T6 = num(s.temp[i - 6]);
-      if (T6 !== null && T6 - T >= 5 && T <= 1) hits.push({ hazard: 'temp_drop', i, reason: `${round(T6 - T)} K Abfall in 6 h auf ${round(T)} °C` });
+      if (T6 !== null && T6 - T >= 5 && T <= 1) hits.push({ hazard: 'temp_drop', i, reason: `${de(T6 - T)} K Abfall in 6 h auf ${de(T)} °C` });
     }
   }
 
@@ -159,7 +163,7 @@ export function detectHourly(s, settings, nowMs) {
     if (t[i] < nowMs - H) continue;
     const win = crossings.filter((j) => j >= i && t[j] - t[i] <= 24 * H);
     let p = 0; for (let j = Math.max(0, i - 6); j < Math.min(n, i + 6); j++) p += precip(j) || 0;
-    if (win.length >= 2 && p >= 0.2) hits.push({ hazard: 'zero_crossing', i, reason: `${win.length} Nulldurchgänge in 24 h, ${round(p)} mm Niederschlag im Umfeld` });
+    if (win.length >= 2 && p >= 0.2) hits.push({ hazard: 'zero_crossing', i, reason: `${win.length} Nulldurchgänge in 24 h, ${de(p)} mm Niederschlag im Umfeld` });
   }
 
   return hits.map((h) => ({ ...h, time: s.times[h.i], temp: num(s.temp[h.i]) }));
@@ -275,10 +279,10 @@ export function assess({ location, modelSeries = [], mosmix = null, current = nu
     const recent = obsHourly.filter((o) => Date.parse(o.time) >= now - 6 * H);
     const wet6 = recent.reduce((a, o) => a + (o.precip || 0), 0);
     const maxT6 = Math.max(-99, ...recent.map((o) => o.temp ?? -99));
-    if (cond === 'snow' || (cond === 'sleet' && T <= 1)) measured.push({ hazard: 'snow', level: 'red', reason: `Station ${current.station}: ${cond === 'snow' ? 'Schneefall' : 'Schneeregen'} bei ${round(T)} °C` });
-    if ((cond === 'rain' || p60 > 0.1) && cond !== 'snow' && T <= 0) measured.push({ hazard: 'freezing_rain', level: 'red', reason: `Station ${current.station}: Niederschlag (${round(p60)} mm/h) bei ${round(T)} °C` });
-    if (p60 < 0.1 && wet6 >= 0.3 && maxT6 > 0.5 && T <= 0.5) measured.push({ hazard: 'freezing_wet', level: 'red', reason: `Station ${current.station}: ${round(wet6)} mm in 6 h, jetzt ${round(T)} °C` });
-    if (T <= 1 && current.dew !== null && current.dew <= 0 && T - current.dew <= 1 && p60 < 0.1) measured.push({ hazard: 'hoarfrost', level: 'orange', reason: `Station ${current.station}: ${round(T)} °C, Taupunkt ${round(current.dew)} °C` });
+    if (cond === 'snow' || (cond === 'sleet' && T <= 1)) measured.push({ hazard: 'snow', level: 'red', reason: `Station ${current.station}: ${cond === 'snow' ? 'Schneefall' : 'Schneeregen'} bei ${de(T)} °C` });
+    if ((cond === 'rain' || p60 > 0.1) && cond !== 'snow' && T <= 0) measured.push({ hazard: 'freezing_rain', level: 'red', reason: `Station ${current.station}: Niederschlag (${de(p60)} mm/h) bei ${de(T)} °C` });
+    if (p60 < 0.1 && wet6 >= 0.3 && maxT6 > 0.5 && T <= 0.5) measured.push({ hazard: 'freezing_wet', level: 'red', reason: `Station ${current.station}: ${de(wet6)} mm in 6 h, jetzt ${de(T)} °C` });
+    if (T <= 1 && current.dew !== null && current.dew <= 0 && T - current.dew <= 1 && p60 < 0.1) measured.push({ hazard: 'hoarfrost', level: 'orange', reason: `Station ${current.station}: ${de(T)} °C, Taupunkt ${de(current.dew)} °C` });
   }
   let nowcast = null;
   if (radar?.frames?.length) {
@@ -295,7 +299,7 @@ export function assess({ location, modelSeries = [], mosmix = null, current = nu
     };
     if (first && Tref !== null && Tref <= 1.5) {
       const lvl = Tref <= 0.5 ? 'red' : 'orange';
-      measured.push({ hazard: 'nowcast', level: lvl, reason: `Radar: Niederschlag ${nowcast.minutes <= 5 ? 'jetzt' : `in ca. ${nowcast.minutes} min`} (Umkreis ${radar.radiusKm} km) bei gemessenen ${round(Tref)} °C`, start: first.time });
+      measured.push({ hazard: 'nowcast', level: lvl, reason: `Radar: Niederschlag ${nowcast.minutes <= 5 ? 'jetzt' : `in ca. ${nowcast.minutes} min`} (Umkreis ${radar.radiusKm} km) bei gemessenen ${de(Tref)} °C`, start: first.time });
     }
   }
 

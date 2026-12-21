@@ -135,3 +135,11 @@ test('SIMULIERT: Schnee, danach Tauwetter (+3 °C), nachts −2 °C → Wiederge
   const during = run(FAMILY_MODELS.map((m) => simSeries(m, (h) => (h >= 2 && h < 8 ? { temp: -1, snow: 0.6, code: 73 } : { temp: 3 }))));
   assert.equal(hz(during, 'refreeze'), undefined);
 });
+
+test('Zeitreihe ohne einzelne Parameter (wie MOSMIX) führt nicht zum Absturz', () => {
+  const s = simSeries('icon_eu', () => ({ temp: -1, snow: 0.5, code: 73 }));
+  delete s.surf; delete s.soil0; delete s.wind;
+  const mos = { ...s, model: 'mosmix', family: 'mosmix' };
+  const a = run(FAMILY_MODELS.map((m) => simSeries(m, () => ({ temp: 2 }))), { mosmix: mos });
+  assert.ok(a.level);
+});

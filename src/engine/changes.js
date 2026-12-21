@@ -4,6 +4,7 @@ import { levelIndex } from '../config.js';
 import { HAZARDS, fmtTime } from './risk.js';
 
 const H = 3600e3;
+const dec = (x) => String(x ?? '–').replace('.', ',');
 const lvlName = { green: 'Grün', yellow: 'Gelb', orange: 'Orange', red: 'Rot' };
 
 function precipAt(assessment, iso) {
@@ -27,7 +28,7 @@ export function detectChanges(prev, curr, settings) {
       changes.push({
         ...base, kind: phase ? 'phase_change' : 'new',
         title: phase ? `Wechsel von Regen zu ${HAZARDS[hz].label}` : `Neu: ${HAZARDS[hz].label}`,
-        detail: `Beginn ${fmtTime(h.start)}${h.snow ? `, ca. ${h.snow.median24} cm in 24 h (${h.snow.min24}–${h.snow.max24})` : ''}`,
+        detail: `Beginn ${fmtTime(h.start)}${h.snow ? `, ca. ${dec(h.snow.median24)} cm in 24 h (${dec(h.snow.min24)}–${dec(h.snow.max24)})` : ''}`,
         delta: prev ? 'In der vorherigen Prognose nicht enthalten.' : 'Erstbewertung.',
       });
       continue;
@@ -42,7 +43,7 @@ export function detectChanges(prev, curr, settings) {
     if (hz === 'snow' && h.snow && p.snow) {
       const inc = h.snow.median24 - p.snow.median24;
       if (inc >= settings.snowIncreaseCm && inc >= 0.3 * Math.max(p.snow.median24, 1)) {
-        changes.push({ ...base, kind: 'more_snow', title: 'Zunehmende Schneefallmengen', detail: `ca. ${h.snow.median24} cm in 24 h ab ${fmtTime(h.start)}`, delta: `+${inc.toFixed(1)} cm gegenüber vorher (${p.snow.median24} cm).` });
+        changes.push({ ...base, kind: 'more_snow', title: 'Zunehmende Schneefallmengen', detail: `ca. ${dec(h.snow.median24)} cm in 24 h ab ${fmtTime(h.start)}`, delta: `+${inc.toFixed(1).replace('.', ',')} cm gegenüber vorher (${dec(p.snow.median24)} cm).` });
       }
     }
   }
@@ -66,7 +67,7 @@ export function detectChanges(prev, curr, settings) {
   // Sinkende Temperaturen
   const pm = prev?.metrics; const cm = curr.metrics;
   if (pm && cm && pm.minTemp48 !== null && cm.minTemp48 !== null && pm.minTemp48 - cm.minTemp48 >= settings.tempDropK && cm.minTemp48 <= 2) {
-    changes.push({ kind: 'colder', hazard: 'ground_frost', level: cm.minTemp48 <= 0 ? 'yellow' : 'green', title: 'Kältere Prognose', detail: `Tiefstwert 48 h: ${cm.minTemp48} °C`, delta: `${(pm.minTemp48 - cm.minTemp48).toFixed(1)} K kälter als vorherige Prognose (${pm.minTemp48} °C).` });
+    changes.push({ kind: 'colder', hazard: 'ground_frost', level: cm.minTemp48 <= 0 ? 'yellow' : 'green', title: 'Kältere Prognose', detail: `Tiefstwert 48 h: ${dec(cm.minTemp48)} °C`, delta: `${(pm.minTemp48 - cm.minTemp48).toFixed(1).replace('.', ',')} K kälter als vorherige Prognose (${dec(pm.minTemp48)} °C).` });
   }
 
   // Gemessene Lage / Radar-Nowcast

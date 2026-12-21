@@ -16,7 +16,7 @@ import { aiEnabled } from './sources/newsAi.js';
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 const SECURITY_HEADERS = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-attr 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
 };
 
@@ -70,6 +70,7 @@ function overview() {
         next: a?.next || null, dangerStart: a?.dangerStart || null, updatedAt: a?.createdAt || null,
       };
     }),
+    demo: config.demoMode,
     channels: channelsConfigured(), ai: aiEnabled(), adminEnabled: !!(config.adminToken && config.adminToken.length >= 16),
     settings: db.getSettings(),
   };

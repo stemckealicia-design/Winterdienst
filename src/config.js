@@ -43,6 +43,7 @@ export const config = {
 
   // Scheduler deaktivieren (z. B. für Tests)
   disableScheduler: env.DISABLE_SCHEDULER === '1',
+  demoMode: env.DEMO_MODE === '1', // nur scripts/demo.js – simulierte Daten, deutlich gekennzeichnet
 };
 
 // Intervalle in Minuten – an tatsächliche Aktualisierungszyklen der Quellen angepasst
