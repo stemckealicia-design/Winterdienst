@@ -258,9 +258,14 @@ function newsBrief({ compact = false } = {}) {
   if (!live.length && !g.past.length) return '<p class="mute">Keine winterdienstrelevanten Meldungen in den letzten Tagen.</p>';
   if (compact) return live.length ? `<div class="news-list">${newsItems(live.slice(0, 4))}</div>` : '<p class="mute">Nichts Aktuelles – nur zurückliegende Meldungen.</p>';
   const lead = g.current[0] || g.future[0];
-  const col = (t, list) => `<div class="brief-col"><h3>${t}</h3>${list.length ? newsItems(list.slice(0, 8)) : '<p class="empty">Keine Meldungen.</p>'}</div>`;
-  return `${lead ? `<div class="brief-lead"><span class="k">Wichtigste Entwicklung · ${esc(lead.source || '')}${lead.published_at ? `, ${esc(when(lead.published_at))}` : ''}</span><a href="${esc(lead.url)}" target="_blank" rel="noopener noreferrer">${esc(lead.title)}</a>${lead.summary ? `<p class="mute s">${lead.ai ? 'KI-Zusammenfassung: ' : ''}${esc(lead.summary)}</p>` : ''}</div>` : ''}
-    <div class="brief-cols">${col('Aktuell', g.current.filter((n) => n !== lead))}${col('Angekündigt', g.future.filter((n) => n !== lead))}${col('Zurückliegend', g.past)}</div>`;
+  const leadCat = lead && (g.current.includes(lead) ? 'Aktuell' : 'Angekündigt');
+  const col = (t, all) => {
+    const list = all.filter((n) => n !== lead);
+    const empty = all.includes(lead) ? '<p class="empty">Nur die oben hervorgehobene Meldung.</p>' : '<p class="empty">Keine Meldungen.</p>';
+    return `<div class="brief-col"><h3>${t}</h3>${list.length ? newsItems(list.slice(0, 8)) : empty}</div>`;
+  };
+  return `${lead ? `<div class="brief-lead"><span class="k">Wichtigste Entwicklung · ${leadCat} · ${esc(lead.source || '')}${lead.published_at ? `, ${esc(when(lead.published_at))}` : ''}</span><a href="${esc(lead.url)}" target="_blank" rel="noopener noreferrer">${esc(lead.title)}</a>${lead.summary ? `<p class="mute s">${lead.ai ? 'KI-Zusammenfassung: ' : ''}${esc(lead.summary)}</p>` : ''}</div>` : ''}
+    <div class="brief-cols">${col('Aktuell', g.current)}${col('Angekündigt', g.future)}${col('Zurückliegend', g.past)}</div>`;
 }
 
 function dataNote(a) {

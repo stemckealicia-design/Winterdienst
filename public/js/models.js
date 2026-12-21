@@ -64,14 +64,24 @@ export function drawFamilies(host, a) {
     rows.forEach((r, i) => { if (r.temp === null) { pen = false; return; } dm += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(r.temp).toFixed(1)}`; pen = true; });
     out.push(`<path class="tline" d="${dm}"/>`);
     if (R > 40) { // Direktbeschriftung mit Kollisionsausgleich
+      // Eng beieinanderliegende Linienenden werden zu einer Sammelbeschriftung zusammengefasst
       ends.sort((p, q) => p.y - q.y);
-      for (let k = 1; k < ends.length; k++) if (ends[k].y - ends[k - 1].y < 12) ends[k].y = ends[k - 1].y + 12;
-      for (const e of ends) out.push(`<text x="${W - R + 6}" y="${e.y + 4}" data-f="${esc(e.f)}">${esc(FAM[e.f] || e.f)}</text>`);
+      const groups = [];
+      for (const e of ends) { const g = groups[groups.length - 1]; if (g && e.y - g.at(-1).y < 14) g.push(e); else groups.push([e]); }
+      const labs = groups.map((g) => ({ fs: g.map((e) => e.f), y: g.reduce((s, e) => s + e.y, 0) / g.length }));
+      for (let k = 1; k < labs.length; k++) if (labs[k].y - labs[k - 1].y < 15) labs[k].y = labs[k - 1].y + 15;
+      const over = labs.length ? labs.at(-1).y - (Hh - B - 4) : 0; // nicht unter die Zeitachse rutschen
+      if (over > 0) labs.forEach((l) => { l.y = Math.max(T + 4, l.y - over); });
+      for (const l of labs) {
+        const names = l.fs.map((f) => FAM[f] || f);
+        const txt = l.fs.length === 1 ? names[0] : `${l.fs.length} Familien`;
+        out.push(`<text x="${W - R + 6}" y="${l.y + 4}" data-f="${esc(l.fs.join('|'))}"><title>${esc(names.join(', '))}</title>${esc(txt)}</text>`);
+      }
     }
     out.push(`<rect class="hit" x="${L}" y="0" width="${W - L - R}" height="${Hh - B}" fill="transparent"/></svg>`);
     host.innerHTML = out.join('');
     const svg = host.querySelector('svg');
-    const hl = (f) => svg.querySelectorAll('.fam').forEach((p) => p.classList.toggle('hi', p.dataset.f === f));
+    const hl = (f) => { const set = new Set((f || '').split('|')); svg.querySelectorAll('.fam').forEach((p) => p.classList.toggle('hi', set.has(p.dataset.f))); };
     svg.querySelectorAll('text[data-f]').forEach((t) => { t.addEventListener('pointerenter', () => hl(t.dataset.f)); t.addEventListener('pointerleave', () => hl(null)); });
     svg.querySelector('.hit').addEventListener('pointermove', (ev) => {
       const bb = svg.getBoundingClientRect(); const px = (ev.clientX - bb.left) * (W / bb.width);
