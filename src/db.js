@@ -1,0 +1,290 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { config, defaultSettings } from './config.js';
+
+let db;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS locations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lon REAL NOT NULL,
+  postcode TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  meta TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS source_status (
+  source TEXT NOT NULL,
+  location_id INTEGER NOT NULL DEFAULT 0,
+  last_attempt TEXT, last_success TEXT, last_error TEXT,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  data_time TEXT,
+  outage_notified INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (source, location_id)
+);
+CREATE TABLE IF NOT EXISTS snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  location_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,             -- models | mosmix | observations | radar | ensemble
+  fetched_at TEXT NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_snap ON snapshots(location_id, kind, fetched_at);
+CREATE TABLE IF NOT EXISTS assessments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  location_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  level TEXT NOT NULL,
+  complete INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assess ON assessments(location_id, created_at);
+CREATE TABLE IF NOT EXISTS changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  location_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  hazard TEXT,
+  level TEXT NOT NULL,
+  title TEXT NOT NULL,
+  detail TEXT,
+  payload TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_changes ON changes(location_id, created_at);
+CREATE TABLE IF NOT EXISTS warnings (
+  id TEXT NOT NULL,
+  location_id INTEGER NOT NULL,
+  event TEXT, event_code TEXT, severity TEXT, level TEXT,
+  onset TEXT, expires TEXT,
+  headline TEXT, description TEXT, instruction TEXT,
+  source TEXT,
+  first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, ended_at TEXT,
+  PRIMARY KEY (id, location_id)
+);
+CREATE TABLE IF NOT EXISTS news (
+  id TEXT PRIMARY KEY,
+  url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  source TEXT,
+  feed TEXT,
+  published_at TEXT,
+  first_seen TEXT NOT NULL,
+  regions TEXT NOT NULL DEFAULT '[]',
+  terms TEXT NOT NULL DEFAULT '[]',
+  temporal TEXT,
+  cluster TEXT,
+  summary TEXT,
+  ai INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_news_pub ON news(published_at);
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL,
+  location_id INTEGER,
+  dedupe_key TEXT NOT NULL,
+  level TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  status TEXT NOT NULL,           -- sent | failed | deferred | suppressed | no_channel
+  channels TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notif_key ON notifications(dedupe_key, created_at);
+`;
+
+export const DEFAULT_LOCATIONS = [
+  { name: 'Braunschweig', lat: 52.2689, lon: 10.5268, postcode: '38100', active: 1 },
+  { name: 'Wolfenbüttel', lat: 52.1622, lon: 10.5372, postcode: '38300', active: 1 },
+  { name: 'Salzgitter', lat: 52.1548, lon: 10.3335, postcode: '38226', active: 1 },
+  { name: 'Wolfsburg', lat: 52.4227, lon: 10.7865, postcode: '38440', active: 0 },
+  { name: 'Peine', lat: 52.3203, lon: 10.2336, postcode: '31224', active: 0 },
+  { name: 'Gifhorn', lat: 52.4777, lon: 10.5511, postcode: '38518', active: 0 },
+  { name: 'Hannover', lat: 52.3759, lon: 9.732, postcode: '30159', active: 0 },
+  { name: 'Goslar (Harz)', lat: 51.9059, lon: 10.4289, postcode: '38640', active: 0 },
+];
+
+export function openDb(path = config.dbPath) {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+  db.exec(SCHEMA);
+  const count = db.prepare('SELECT COUNT(*) AS n FROM locations').get().n;
+  if (count === 0) {
+    const ins = db.prepare('INSERT INTO locations (name, lat, lon, postcode, active) VALUES (?,?,?,?,?)');
+    for (const l of DEFAULT_LOCATIONS) ins.run(l.name, l.lat, l.lon, l.postcode, l.active);
+  }
+  return db;
+}
+
+export const getDb = () => db;
+export const nowIso = () => new Date().toISOString();
+const parse = (s, d = null) => { try { return JSON.parse(s); } catch { return d; } };
+
+// ---------- Orte ----------
+export function listLocations({ activeOnly = false } = {}) {
+  const rows = db.prepare(`SELECT * FROM locations ${activeOnly ? 'WHERE active = 1' : ''} ORDER BY id`).all();
+  return rows.map((r) => ({ ...r, active: !!r.active, meta: parse(r.meta, {}) }));
+}
+export function getLocation(id) {
+  const r = db.prepare('SELECT * FROM locations WHERE id = ?').get(id);
+  return r ? { ...r, active: !!r.active, meta: parse(r.meta, {}) } : null;
+}
+export function addLocation({ name, lat, lon, postcode = null, active = true }) {
+  const r = db.prepare('INSERT INTO locations (name, lat, lon, postcode, active) VALUES (?,?,?,?,?)')
+    .run(name, lat, lon, postcode, active ? 1 : 0);
+  return getLocation(Number(r.lastInsertRowid));
+}
+export function updateLocation(id, patch) {
+  const loc = getLocation(id);
+  if (!loc) return null;
+  const n = { ...loc, ...patch, meta: { ...loc.meta, ...(patch.meta || {}) } };
+  db.prepare('UPDATE locations SET name=?, lat=?, lon=?, postcode=?, active=?, meta=? WHERE id=?')
+    .run(n.name, n.lat, n.lon, n.postcode, n.active ? 1 : 0, JSON.stringify(n.meta), id);
+  return getLocation(id);
+}
+export function deleteLocation(id) {
+  db.prepare('DELETE FROM locations WHERE id = ?').run(id);
+}
+
+// ---------- Einstellungen ----------
+export function getSettings() {
+  const out = structuredClone(defaultSettings);
+  for (const { key, value } of db.prepare('SELECT key, value FROM settings').all()) {
+    if (key in out) out[key] = parse(value, out[key]);
+  }
+  return out;
+}
+export function saveSettings(patch) {
+  const up = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  for (const [k, v] of Object.entries(patch)) if (k in defaultSettings) up.run(k, JSON.stringify(v));
+  return getSettings();
+}
+
+// ---------- Quellenstatus ----------
+export function markSource(source, locationId, ok, { error = null, dataTime = null } = {}) {
+  const t = nowIso();
+  db.prepare(`INSERT INTO source_status (source, location_id, last_attempt, last_success, last_error, consecutive_failures, data_time)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(source, location_id) DO UPDATE SET
+      last_attempt = excluded.last_attempt,
+      last_success = COALESCE(excluded.last_success, source_status.last_success),
+      last_error = excluded.last_error,
+      consecutive_failures = CASE WHEN excluded.last_success IS NULL THEN source_status.consecutive_failures + 1 ELSE 0 END,
+      data_time = COALESCE(excluded.data_time, source_status.data_time)`)
+    .run(source, locationId, t, ok ? t : null, ok ? null : String(error).slice(0, 500), ok ? 0 : 1, dataTime);
+}
+export function listSourceStatus() {
+  return db.prepare('SELECT * FROM source_status ORDER BY source, location_id').all();
+}
+export function setOutageNotified(source, locationId, v) {
+  db.prepare('UPDATE source_status SET outage_notified = ? WHERE source = ? AND location_id = ?').run(v ? 1 : 0, source, locationId);
+}
+
+// ---------- Snapshots (Rohdaten normalisiert) ----------
+export function saveSnapshot(locationId, kind, payload) {
+  db.prepare('INSERT INTO snapshots (location_id, kind, fetched_at, payload) VALUES (?,?,?,?)')
+    .run(locationId, kind, nowIso(), JSON.stringify(payload));
+}
+export function latestSnapshot(locationId, kind) {
+  const r = db.prepare('SELECT * FROM snapshots WHERE location_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(locationId, kind);
+  return r ? { fetchedAt: r.fetched_at, data: parse(r.payload) } : null;
+}
+
+// ---------- Bewertungen ----------
+export function saveAssessment(locationId, a) {
+  db.prepare('INSERT INTO assessments (location_id, created_at, level, complete, payload) VALUES (?,?,?,?,?)')
+    .run(locationId, a.createdAt, a.level, a.complete ? 1 : 0, JSON.stringify(a));
+}
+export function latestAssessment(locationId) {
+  const r = db.prepare('SELECT payload FROM assessments WHERE location_id = ? ORDER BY id DESC LIMIT 1').get(locationId);
+  return r ? parse(r.payload) : null;
+}
+export function assessmentHistory(locationId, hours = 72) {
+  const since = new Date(Date.now() - hours * 3600e3).toISOString();
+  return db.prepare('SELECT created_at, level, complete FROM assessments WHERE location_id = ? AND created_at >= ? ORDER BY id')
+    .all(locationId, since);
+}
+
+// ---------- Änderungen ----------
+export function saveChange(locationId, c) {
+  db.prepare('INSERT INTO changes (location_id, created_at, kind, hazard, level, title, detail, payload) VALUES (?,?,?,?,?,?,?,?)')
+    .run(locationId, nowIso(), c.kind, c.hazard || null, c.level, c.title, c.detail || null, JSON.stringify(c));
+}
+export function listChanges({ locationId = null, limit = 50 } = {}) {
+  const rows = locationId
+    ? db.prepare('SELECT * FROM changes WHERE location_id = ? ORDER BY id DESC LIMIT ?').all(locationId, limit)
+    : db.prepare('SELECT * FROM changes ORDER BY id DESC LIMIT ?').all(limit);
+  return rows.map((r) => ({ ...r, payload: parse(r.payload, {}) }));
+}
+
+// ---------- Warnungen ----------
+export function upsertWarning(locationId, w) {
+  const t = nowIso();
+  const existing = db.prepare('SELECT id FROM warnings WHERE id = ? AND location_id = ?').get(w.id, locationId);
+  db.prepare(`INSERT INTO warnings (id, location_id, event, event_code, severity, level, onset, expires, headline, description, instruction, source, first_seen, last_seen)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(id, location_id) DO UPDATE SET event=excluded.event, severity=excluded.severity, level=excluded.level,
+      onset=excluded.onset, expires=excluded.expires, headline=excluded.headline, description=excluded.description,
+      instruction=excluded.instruction, last_seen=excluded.last_seen, ended_at=NULL`)
+    .run(...[w.id, locationId, w.event, w.eventCode, w.severity, w.level, w.onset, w.expires, w.headline, w.description, w.instruction, w.source, t, t].map((v) => v ?? null));
+  return !existing;
+}
+export function activeWarnings(locationId) {
+  return db.prepare('SELECT * FROM warnings WHERE location_id = ? AND ended_at IS NULL ORDER BY onset').all(locationId);
+}
+export function endWarning(id, locationId) {
+  db.prepare('UPDATE warnings SET ended_at = ? WHERE id = ? AND location_id = ?').run(nowIso(), id, locationId);
+}
+export function warningHistory(locationId, limit = 50) {
+  return db.prepare('SELECT * FROM warnings WHERE location_id = ? ORDER BY first_seen DESC LIMIT ?').all(locationId, limit);
+}
+
+// ---------- Nachrichten ----------
+export function newsExists(id) { return !!db.prepare('SELECT 1 FROM news WHERE id = ?').get(id); }
+export function insertNews(n) {
+  db.prepare(`INSERT OR IGNORE INTO news (id, url, title, source, feed, published_at, first_seen, regions, terms, temporal, cluster, summary, ai)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(n.id, n.url, n.title, n.source, n.feed, n.publishedAt, nowIso(), JSON.stringify(n.regions), JSON.stringify(n.terms),
+      n.temporal, n.cluster, n.summary || null, n.ai ? 1 : 0);
+}
+export function recentNews(hours = 72, limit = 100) {
+  const since = new Date(Date.now() - hours * 3600e3).toISOString();
+  return db.prepare('SELECT * FROM news WHERE COALESCE(published_at, first_seen) >= ? ORDER BY COALESCE(published_at, first_seen) DESC LIMIT ?')
+    .all(since, limit).map((r) => ({ ...r, regions: parse(r.regions, []), terms: parse(r.terms, []) }));
+}
+export function updateNewsAi(id, { temporal, summary, regions }) {
+  db.prepare('UPDATE news SET temporal = ?, summary = ?, regions = ?, ai = 1 WHERE id = ?').run(temporal, summary, JSON.stringify(regions), id);
+}
+
+// ---------- Benachrichtigungen ----------
+export function lastNotification(dedupeKey) {
+  return db.prepare("SELECT * FROM notifications WHERE dedupe_key = ? AND status IN ('sent','no_channel') ORDER BY id DESC LIMIT 1").get(dedupeKey);
+}
+export function logNotification(n) {
+  const r = db.prepare('INSERT INTO notifications (created_at, location_id, dedupe_key, level, kind, text, status, channels, error) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(nowIso(), n.locationId ?? null, n.dedupeKey, n.level, n.kind, n.text, n.status, n.channels || null, n.error || null);
+  return Number(r.lastInsertRowid);
+}
+export function updateNotificationStatus(id, status, channels, error) {
+  db.prepare('UPDATE notifications SET status = ?, channels = ?, error = ? WHERE id = ?').run(status, channels || null, error || null, id);
+}
+export function deferredNotifications() {
+  return db.prepare("SELECT * FROM notifications WHERE status = 'deferred' ORDER BY id").all();
+}
+export function listNotifications(limit = 50) {
+  return db.prepare('SELECT * FROM notifications ORDER BY id DESC LIMIT ?').all(limit);
+}
+
+// ---------- Aufräumen ----------
+export function prune() {
+  const d = (days) => new Date(Date.now() - days * 86400e3).toISOString();
+  db.prepare('DELETE FROM snapshots WHERE fetched_at < ?').run(d(3));
+  db.prepare('DELETE FROM assessments WHERE created_at < ?').run(d(30));
+  db.prepare('DELETE FROM news WHERE first_seen < ?').run(d(30));
+  db.prepare('DELETE FROM notifications WHERE created_at < ?').run(d(180));
+  db.prepare('DELETE FROM changes WHERE created_at < ?').run(d(180));
+}

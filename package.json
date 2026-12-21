@@ -1,0 +1,21 @@
+{
+  "name": "winterdienst-wetterzentrale",
+  "version": "1.0.0",
+  "description": "Automatisierte Wetter- und Gefahrenüberwachung für den gewerblichen Winterdienst",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "check-sources": "node --disable-warning=ExperimentalWarning scripts/check-sources.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "fast-xml-parser": "^4.5.0"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}
