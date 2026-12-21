@@ -1,442 +1,582 @@
-// Winterdienst-Dashboard – ohne Framework, ohne externe Ressourcen.
-const $ = (s, el = document) => el.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const TZ = 'Europe/Berlin';
-const fmt = (iso, o) => (iso ? new Intl.DateTimeFormat('de-DE', { timeZone: TZ, ...o }).format(new Date(iso)) : '–');
-const fTime = (iso) => fmt(iso, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-const fDateTime = (iso) => fmt(iso, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-const fHour = (iso) => fmt(iso, { hour: '2-digit', hourCycle: 'h23' }).replace(/\D/g, '');
-const fDay = (d) => new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit' }).format(new Date(`${d}T12:00:00Z`));
-const rel = (iso) => {
-  if (!iso) return 'nie';
-  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
-  if (m < 1) return 'gerade eben'; if (m < 60) return `vor ${m} min`; if (m < 1440) return `vor ${Math.round(m / 60)} h`; return `vor ${Math.round(m / 1440)} d`;
-};
-const n1 = (x) => (x === null || x === undefined ? '–' : Number(x).toLocaleString('de-DE', { maximumFractionDigits: 1, minimumFractionDigits: 0 }));
+// Wetterzentrale Winterdienst – Oberfläche ohne Framework und ohne externe Ressourcen.
+import { $, $$, esc, api, n1, deg, fHm, fWdHm, fDmHm, fDay, when, inRel, ago, LV, LI, LEVELS, glyph, badge, HZ, KIND, COND, adminToken, tip } from './js/util.js';
+import { mountSky, skyState } from './js/sky.js';
+import { drawTimeline, timelineLegend, hourlyTable } from './js/timeline.js';
+import { agreement, drawFamilies, modelTable } from './js/models.js';
+import { mountMap } from './js/map.js';
 
-const LV = {
-  green: { name: 'Grün', text: 'Kein relevantes Risiko erkannt' },
-  yellow: { name: 'Gelb', text: 'Beobachten' },
-  orange: { name: 'Orange', text: 'Bereitschaft prüfen' },
-  red: { name: 'Rot', text: 'Akute Gefahr – Einsatzentscheidung erforderlich' },
-};
-const ICON = {
-  green: '<svg class="icon" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13" fill="var(--c)"/><path d="M9 15.5l4 4 8-9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/></svg>',
-  yellow: '<svg class="icon" viewBox="0 0 30 30" aria-hidden="true"><rect x="2" y="2" width="26" height="26" rx="5" fill="var(--c)"/><circle cx="15" cy="15" r="4" fill="#191919"/></svg>',
-  orange: '<svg class="icon" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 2l13.5 25h-27z" fill="var(--c)"/><path d="M15 11v8" stroke="#191919" stroke-width="3" stroke-linecap="round"/><circle cx="15" cy="23" r="1.7" fill="#191919"/></svg>',
-  red: '<svg class="icon" viewBox="0 0 30 30" aria-hidden="true"><path d="M10 2h10l8 8v10l-8 8H10l-8-8V10z" fill="var(--c)"/><path d="M15 8v9" stroke="#fff" stroke-width="3" stroke-linecap="round"/><circle cx="15" cy="22" r="1.8" fill="#fff"/></svg>',
-};
-const HZ = {
-  snow: 'Schneefall', freezing_rain: 'Eisregen', freezing_wet: 'Überfrierende Nässe', hoarfrost: 'Reifglätte', ground_frost: 'Bodenfrost',
-  refreeze: 'Wiedergefrieren', temp_drop: 'Temperatursturz', zero_crossing: 'Wechsel um 0 °C', icy: 'Glätte (DWD)', frost: 'Frost (DWD)', thaw: 'Tauwetter (DWD)', nowcast: 'Kurzfristig (Radar)', other: 'Sonstige',
-};
-const KIND = {
-  new: 'Neu', phase_change: 'Phasenwechsel', escalation: 'Verschärfung', earlier: 'Früher', more_snow: 'Mehr Schnee', colder: 'Kälter',
-  all_clear: 'Entwarnung', all_clear_unconfirmed: 'Entwarnung (unbestätigt)', measured: 'Gemessen', short_term: 'Kurzfristig',
-  official_new: 'Amtlich neu', official_update: 'Amtlich aktualisiert', official_end: 'Amtlich beendet',
-};
-const TEMPORAL = { future: 'angekündigt', current: 'aktuell', past: 'vergangen', irrelevant: 'nicht relevant' };
-const chip = (lvl, text) => `<span class="chip lvl-${lvl || 'none'}">${esc(text ?? (LV[lvl]?.name || 'k. A.'))}</span>`;
-
-const state = { overview: null, loc: null, detail: null, tab: 'lage', hourlyMode: 'chart' };
-const adminToken = () => localStorage.getItem('wd-admin-token') || '';
-
-async function api(path, opts = {}) {
-  const headers = { ...(opts.body ? { 'Content-Type': 'application/json' } : {}) };
-  if (path.startsWith('/api/admin/')) headers.Authorization = `Bearer ${adminToken()}`;
-  const r = await fetch(path, { ...opts, headers });
-  if (r.status === 204) return null;
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-  return j;
-}
+const S = { view: 'lage', ov: null, sel: null, det: null, hist: null, news: null, map: null, tlMode: '48', loadedAt: 0, newsAt: 0, err: null };
+const cleanup = [];
+const VIEWS = ['lage', 'prognose', 'karte', 'lagebild', 'verlauf', 'quellen', 'einstellungen'];
+const warnIco = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18v.5"/></svg>';
+const H = 3600e3;
 
 // ------------------------------------------------------------------ Laden
-async function load() {
+async function load({ quiet = false } = {}) {
   try {
-    state.overview = await api('/api/overview');
-    const active = state.overview.locations.filter((l) => l.active);
-    const fromHash = Number((location.hash.match(/loc-(\d+)/) || [])[1]);
-    if (fromHash) state.loc = fromHash;
-    if (!active.some((l) => l.id === state.loc)) state.loc = active[0]?.id || null;
-    if (state.loc) state.detail = await api(`/api/location/${state.loc}`);
-    $('#updated').innerHTML = `${state.overview.demo ? '<span class="tag-stale">DEMO – simulierte Daten, keine echte Wetterlage</span> ' : ''}Stand ${fDateTime(state.overview.generatedAt)} · automatische Aktualisierung`;
-    renderLocbar(); render();
-  } catch (e) {
-    $('#updated').innerHTML = `<span class="tag-stale">Server nicht erreichbar: ${esc(e.message)}</span>`;
-  }
+    const [ov, hist] = await Promise.all([api('/api/overview'), api('/api/history')]);
+    S.ov = ov; S.hist = hist; S.err = null;
+    const act = ov.locations.filter((l) => l.active);
+    if (!act.some((l) => l.id === S.sel)) {
+      // Standard: Ort mit der höchsten Stufe, sonst der erste
+      S.sel = [...act].sort((a, b) => LI(b.level) - LI(a.level))[0]?.id ?? null;
+    }
+    S.det = S.sel ? await api(`/api/location/${S.sel}`) : null;
+    S.map = await api('/api/map').catch(() => S.map);
+    if (!S.news || Date.now() - S.newsAt > 5 * 60e3) { S.news = await api('/api/news?hours=96').then((r) => r.news).catch(() => S.news); S.newsAt = Date.now(); }
+    S.loadedAt = Date.now();
+  } catch (e) { S.err = e.message; }
+  header();
+  // Formulare nicht beim automatischen Aktualisieren überschreiben
+  if (!quiet || !['einstellungen', 'verlauf'].includes(S.view)) render();
 }
 
-function renderLocbar() {
-  const bar = $('#locbar');
-  bar.innerHTML = state.overview.locations.filter((l) => l.active).map((l) => `
-    <button class="loc ${l.id === state.loc ? 'on' : ''} lvl-${l.level || 'none'}" data-loc="${l.id}" role="tab" aria-selected="${l.id === state.loc}">
-      <span class="lvl-dot"></span>${esc(l.name)} <span class="muted small">${l.level ? LV[l.level].name : 'k. A.'}${!l.complete && l.level ? ' ⚠' : ''}</span>
-    </button>`).join('') || '<span class="muted">Keine aktiven Einsatzgebiete – unter „Einstellungen“ anlegen.</span>';
-  bar.querySelectorAll('[data-loc]').forEach((b) => b.addEventListener('click', async () => {
-    state.loc = Number(b.dataset.loc);
-    state.detail = await api(`/api/location/${state.loc}`);
-    renderLocbar(); render();
-  }));
+function header() {
+  const f = $('#fresh');
+  if (S.err) { f.className = 'fresh bad'; f.innerHTML = '<i></i><span>Server nicht erreichbar – Anzeige veraltet</span>'; return; }
+  const ov = S.ov; if (!ov) return;
+  const act = ov.locations.filter((l) => l.active);
+  const incomplete = act.some((l) => !l.complete || !l.level);
+  f.className = `fresh${incomplete ? ' bad' : ''}`;
+  f.innerHTML = `<i></i><span>${incomplete ? 'Datenlage eingeschränkt · ' : ''}Stand ${fHm(ov.generatedAt)}</span>`;
+  $('#demo').hidden = !ov.demo;
 }
 
-function setTab(t) {
-  state.tab = t;
-  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === t));
-  document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${t}`; });
+// ------------------------------------------------------------------ Navigation
+function route() {
+  const v = location.hash.slice(1) || 'lage';
+  if (v === 'mehr') { $('#sheet').hidden = false; return; }
+  $('#sheet').hidden = true;
+  S.view = VIEWS.includes(v) ? v : 'lage';
+  $$('[data-v]').forEach((a) => {
+    const on = a.dataset.v === S.view || (a.dataset.v === 'mehr' && ['verlauf', 'quellen', 'einstellungen'].includes(S.view));
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  $$('.view').forEach((el) => { el.hidden = el.dataset.view !== S.view; });
   render();
+  window.scrollTo({ top: 0 });
+}
+function selectLoc(id) {
+  S.sel = id;
+  api(`/api/location/${id}`).then((d) => { S.det = d; render(); }).catch((e) => { S.err = e.message; header(); });
 }
 
 function render() {
-  const views = { lage: renderLage, prognose: renderPrognose, nachrichten: renderNews, verlauf: renderVerlauf, quellen: renderQuellen, einstellungen: renderSettings };
-  views[state.tab]?.();
+  while (cleanup.length) { try { cleanup.pop()(); } catch { /* ignorieren */ } }
+  tip.hide();
+  const el = $(`#v-${S.view}`);
+  if (!S.ov) {
+    el.innerHTML = `<div class="wrap sec">${S.err ? `<div class="alert page-alert">${warnIco}<div><b>Server nicht erreichbar</b>${esc(S.err)} – es werden keine aktuellen Daten angezeigt. Das ist keine Entwarnung.</div></div>` : '<p class="mute">Lade …</p>'}</div>`;
+    return;
+  }
+  ({ lage: vLage, prognose: vPrognose, karte: vKarte, lagebild: vLagebild, verlauf: vVerlauf, quellen: vQuellen, einstellungen: vSettings })[S.view]();
 }
 
-// ------------------------------------------------------------------ Lage
-function staleBanner(a) {
-  if (!a) return '<div class="stale-banner"><strong>Noch keine Bewertung</strong>Die ersten Daten werden abgerufen. Bis dahin gilt keine Entwarnung.</div>';
-  const age = (Date.now() - Date.parse(a.createdAt)) / 60000;
-  const issues = [...(a.dataIssues || [])];
-  if (age > 45) issues.unshift(`Letzte Bewertung ${rel(a.createdAt)}`);
-  if (!issues.length) return '';
-  return `<div class="stale-banner" role="alert"><strong>⚠ Daten fehlen oder sind veraltet – Bewertung eingeschränkt, keine Entwarnung ableiten</strong>${issues.map(esc).join(' · ')}</div>`;
+// ------------------------------------------------------------------ Regionale Lage (Antworten auf die fünf Fragen)
+function region() {
+  const act = S.ov.locations.filter((l) => l.active);
+  const rated = act.filter((l) => l.level);
+  const incomplete = act.filter((l) => !l.complete || !l.level);
+  const level = rated.length ? rated.reduce((m, l) => (LI(l.level) > LI(m) ? l.level : m), 'green') : null;
+  // Keine Entwarnung bei unvollständiger Datenlage
+  const unclear = !level || (level === 'green' && incomplete.length > 0);
+  const lvKey = unclear ? 'none' : level;
+  const t = (l) => Date.parse(l.dangerStart || l.next?.start || 8.64e15);
+  const affected = act.filter((l) => l.level && LI(l.level) >= 1).sort((a, b) => LI(b.level) - LI(a.level) || t(a) - t(b));
+  const starts = act.filter((l) => l.dangerStart).sort((a, b) => Date.parse(a.dangerStart) - Date.parse(b.dangerStart));
+  const nexts = act.filter((l) => l.next).sort((a, b) => Date.parse(a.next.start) - Date.parse(b.next.start));
+  return { act, level, lvKey, unclear, incomplete, affected, start: starts[0] || null, next: nexts[0] || null, worst: affected[0] || null };
 }
 
-function renderLage() {
-  const el = $('#view-lage');
-  const d = state.detail; const a = d?.assessment;
-  if (!d) { el.innerHTML = '<div class="card empty">Kein Einsatzgebiet ausgewählt.</div>'; return; }
-  const lvl = a?.level || 'none';
-  const next = a?.next;
-  const cur = a?.current;
+const QSHORT = { Handlungsbedarf: 'Handeln?', 'Ab wann': 'Ab wann?', Wo: 'Wo?', Warum: 'Warum?', Veränderung: 'Neu' };
+function answers(R) {
+  const q = [];
+  // 1 Handlungsbedarf?
+  const sub = R.unclear ? 'Mindestens ein Einsatzgebiet ohne vollständige Daten.'
+    : { red: 'Akute oder unmittelbar bevorstehende Glätte.', orange: 'Gefahr zeichnet sich ab – Personal und Streumittel einplanen.', yellow: 'Entwicklung verfolgen, die Prognose kann sich verschärfen.', green: 'Automatische Überwachung läuft weiter.' }[R.level];
+  q.push(['Handlungsbedarf', `<b>${esc(LV[R.lvKey].need)}</b><span class="sub">${esc(sub)}</span>`]);
+  // 2 Ab wann?
+  if (R.start) {
+    const l = R.start;
+    const lbl = l.hazards?.find((h) => LI(h.level) >= 2)?.label || l.official?.find((o) => LI(o.level) >= 2)?.event;
+    q.push(['Ab wann', `<b>${esc(when(l.dangerStart))}</b><span class="sub">${esc(inRel(l.dangerStart))}${lbl ? ` · ${esc(lbl)}` : ''} · ${esc(l.name)}</span>`]);
+  } else if (R.next) {
+    q.push(['Ab wann', `<b>Keine Gefahr ab Orange</b><span class="sub">beobachten: ${esc(R.next.next.label || HZ[R.next.next.hazard] || '')} ${esc(when(R.next.next.start))}</span>`]);
+  } else q.push(['Ab wann', R.unclear ? '<b>Nicht bestimmbar</b><span class="sub">Datenlage unvollständig</span>' : '<b>Keine Gefahr erkannt</b><span class="sub">in den nächsten Tagen</span>']);
+  // 3 Wo?
+  if (R.affected.length) {
+    const parts = R.affected.slice(0, 4).map((l) => `<b>${esc(l.name)}</b>`);
+    const rest = R.act.length - R.affected.length;
+    q.push(['Wo', `${parts.join(', ')}${R.affected.length > 4 ? ` +${R.affected.length - 4}` : ''}<span class="sub">${rest > 0 ? `übrige ${rest} ohne Befund` : 'alle Einsatzgebiete betroffen'}</span>`]);
+  } else q.push(['Wo', R.act.length ? `<b>Kein Einsatzgebiet betroffen</b><span class="sub">${R.act.length} überwacht</span>` : '<b>Keine aktiven Einsatzgebiete</b>']);
+  // 4 Warum?
+  if (R.worst) {
+    const h = R.worst.hazards?.[0]; const o = R.worst.official?.[0];
+    const a = S.det?.location?.id === R.worst.id ? S.det.assessment : null;
+    const full = a?.hazards?.find((x) => x.hazard === h?.hazard);
+    if (o && (!h || LI(o.level) >= LI(h.level))) q.push(['Warum', `<b>DWD-Warnung: ${esc(o.event)}</b><span class="sub">${esc(when(o.onset))} bis ${esc(o.expires ? when(o.expires) : 'offen')} · amtlich</span>`]);
+    else if (h) q.push(['Warum', `<b>${esc(h.label || HZ[h.hazard])}${full?.snow ? ` · ${n1(full.snow.min24)}–${n1(full.snow.max24)} cm/24 h` : ''}</b><span class="sub">${full ? `${full.agreement.detect} von ${full.agreement.available} Modellfamilien · ` : ''}Sicherheit ${esc(h.confidence)} · Prognose</span>`]);
+  } else q.push(['Warum', R.unclear ? '<b>Fehlende oder veraltete Daten</b><span class="sub">siehe Hinweis oben</span>' : '<b>Kein Glätte- oder Schneesignal</b><span class="sub">Temperatur und Niederschlag unkritisch</span>']);
+  // 5 Was hat sich verändert?
+  const recent = (S.hist?.changes || []).filter((c) => c.kind !== 'official_update' && Date.now() - Date.parse(c.created_at) < 24 * H);
+  if (recent.length) {
+    const c = [...recent].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at))[0];
+    const loc = S.ov.locations.find((l) => l.id === c.location_id);
+    q.push(['Veränderung', `<b>${esc(c.title)}</b><span class="sub">${esc(loc?.name || '')} · ${esc(ago(c.created_at))}</span>`]);
+  } else q.push(['Veränderung', '<b>Keine relevante Änderung</b><span class="sub">in den letzten 24 Stunden</span>']);
+  return q;
+}
+
+function skyFor(a) {
+  const now = Date.now();
+  let night = true; let twilight = false;
+  for (const s of a?.sun || []) {
+    const r = Date.parse(s.sunrise); const st = Date.parse(s.sunset);
+    if (now >= r && now <= st) night = false;
+    if (Math.abs(now - r) < 45 * 60e3 || Math.abs(now - st) < 45 * 60e3) twilight = true;
+  }
+  const cur = a?.current; const h0 = a?.hourly?.[0];
+  let cond = cur?.condition || 'dry';
+  if ((a?.measured || []).some((m) => m.hazard === 'freezing_rain') || (h0?.hazards || []).includes('freezing_rain')) cond = 'freezing_rain';
+  else if (cond === 'dry' && h0 && (h0.precip || 0) >= 0.1) cond = (h0.snow || 0) > 0.05 ? 'snow' : 'rain';
+  const wet = (a?.hourly || []).slice(0, 4).some((r) => (r.prob || 0) >= 60 || (r.precip || 0) >= 0.1);
+  const st = skyState({ night: night && !twilight, twilight, cond, cloud: wet ? 'overcast' : 'clear' });
+  st.frost = (cur?.temp ?? h0?.temp ?? 5) <= 0.5;
+  return st;
+}
+
+function hero(R) {
+  const a = S.det?.assessment; const loc = S.det?.location;
+  const cur = a?.current; const h0 = a?.hourly?.[0];
+  const measured = cur?.temp !== undefined && cur?.temp !== null;
+  const t = measured ? cur.temp : h0?.temp ?? null;
+  const issues = [...new Set([
+    ...(R.incomplete.length ? [`${R.incomplete.map((l) => l.name).join(', ')}: Bewertung unvollständig`] : []),
+    ...(a?.dataIssues || []),
+  ])];
+  if (a && Date.now() - Date.parse(a.createdAt) > 45 * 60e3) issues.unshift(`Letzte Bewertung ${ago(a.createdAt)}`);
   const nc = a?.nowcast;
-  el.innerHTML = `
-    ${staleBanner(a)}
-    <div class="card status lvl-${lvl}">
-      <div class="head">${ICON[lvl] || ''}<div><div class="level">${a ? `${LV[lvl].name} – ${LV[lvl].text}` : 'Keine Bewertung'}</div>
-        <div class="muted small">${esc(d.location.name)} · bewertet ${a ? rel(a.createdAt) : '–'}</div></div></div>
-      <p>${esc(a?.summary || '')}</p>
+  const plan = S.ov.plan;
+  return `<section class="hero" aria-label="Aktuelle Lage">
+    <canvas class="sky" id="sky" aria-hidden="true"></canvas>
+    <div class="hero-in">
+      <div class="hero-main">
+        <div class="eyebrow">Region Braunschweig · ${R.act.length} Einsatzgebiete${plan?.mode === 'off' ? ' · Basisbetrieb' : ''}</div>
+        ${issues.length ? `<div class="alert" role="alert">${warnIco}<div><b>Daten fehlen oder sind veraltet – keine Entwarnung ableiten</b><span class="clamp">${esc(issues.slice(0, 3).join(' · '))}</span> <a href="#quellen">Quellen prüfen</a></div></div>` : ''}
+        <div class="level lv lv-${R.lvKey}">${glyph(R.lvKey, 'mark')}<div><div class="word">${esc(LV[R.lvKey].name)}</div><div class="what">${esc(R.unclear ? 'Keine belastbare Bewertung – keine Entwarnung' : LV[R.lvKey].what)}</div></div></div>
+        <dl class="qa">${answers(R).map(([k, v]) => `<div><dt><span class="lg">${esc(k)}</span><span class="sh" aria-hidden="true">${esc(QSHORT[k] || k)}</span></dt><dd>${v}</dd></div>`).join('')}</dl>
+      </div>
+      <aside class="hero-side" aria-label="Wetter am gewählten Ort">
+        <div class="place">${esc(loc?.name || '–')}</div>
+        <div class="temp num">${t === null ? '–' : n1(t)}<span class="u">°C</span></div>
+        <div class="cond">${measured ? esc(COND[cur.condition] || cur.condition || 'gemessen') : 'Prognose – keine aktuelle Messung'}</div>
+        <dl class="facts">
+          <div><dt>Boden</dt><dd>${deg(h0?.ground)}</dd></div>
+          <div><dt>Taupunkt</dt><dd>${deg(cur?.dew ?? h0?.dew)}</dd></div>
+          <div><dt>Radar</dt><dd>${nc ? (nc.raining ? 'Niederschlag' : nc.expected ? `in ${nc.minutes} min` : 'trocken') : '–'}</dd></div>
+        </dl>
+        <div class="src">${measured ? `gemessen ${esc(fHm(cur.timestamp))}${cur.station ? ` · ${esc(cur.station)}` : ''}` : 'Stationsmessung fehlt'}<br>Bewertung ${a ? esc(ago(a.createdAt)) : '–'}</div>
+      </aside>
     </div>
-    <div class="facts">
-      <div class="card fact"><div class="k">Nächstes relevantes Ereignis</div><div class="v">${next ? esc(HZ[next.hazard] || next.label) : 'keins'}</div><div class="d">${next ? `${fTime(next.start)} · ${chip(next.level)}` : 'in 7 Tagen nicht erkannt'}</div></div>
-      <div class="card fact"><div class="k">Voraussichtlicher Gefahrenbeginn (≥ Orange)</div><div class="v">${a?.dangerStart ? fTime(a.dangerStart) : '–'}</div><div class="d">${a?.dangerStart ? rel(a.dangerStart).replace('vor -', 'in ') : 'keine Gefahr ≥ Orange'}</div></div>
-      <div class="card fact"><div class="k">Gemessen <span class="tag">Station</span></div><div class="v">${cur ? `${n1(cur.temp)} °C` : '<span class="tag-stale">keine aktuelle Messung</span>'}</div><div class="d">${cur ? `Taupunkt ${n1(cur.dew)} °C · ${n1(cur.precip60)} mm/h · ${esc(cur.station || '')} (${fDateTime(cur.timestamp)})` : ''}</div></div>
-      <div class="card fact"><div class="k">Radar 2 h <span class="tag">Nowcast</span></div><div class="v">${nc ? (nc.raining ? 'Niederschlag jetzt' : nc.expected ? `in ca. ${nc.minutes} min` : 'trocken') : '<span class="tag-stale">keine Daten</span>'}</div><div class="d">${nc ? `Umkreis ${nc.radiusKm} km · max. ${n1(nc.maxMmPerH)} mm/h` : ''}</div></div>
-    </div>
-    <div class="grid2">
-      <div class="card"><h2>Erkannte Gefahren</h2>${hazardList(a)}</div>
-      <div class="card"><h2>Amtliche DWD-Warnungen</h2>${warningList(d.warnings)}</div>
-    </div>
-    <div class="card"><div class="card-head"><h2>Stündliche Prognose – 48 h</h2>${segHourly()}</div>${hourlyBlock(a)}</div>
-    <div class="grid2">
-      <div class="card"><h2>Relevante Prognoseänderungen</h2>${changeList(d.changes.slice(0, 8))}</div>
-      <div class="card"><h2>Regionale Nachrichtenlage</h2><div id="news-mini" class="empty">Lade…</div></div>
-    </div>`;
-  bindHourly(a);
-  api('/api/news?hours=48').then((r) => { const x = $('#news-mini'); if (x) x.outerHTML = `<div>${newsList(r.news.filter((n) => n.temporal !== 'irrelevant').slice(0, 5))}</div>`; }).catch(() => {});
+  </section>`;
 }
 
-function hazardList(a) {
-  if (!a) return '<div class="empty">–</div>';
+const placesBar = () => `<div class="places" role="tablist" aria-label="Einsatzgebiet wählen">${S.ov.locations.filter((l) => l.active).map((l) => `<button class="place-btn${l.id === S.sel ? ' on' : ''}" data-loc="${l.id}" role="tab" aria-selected="${l.id === S.sel}" type="button">${glyph(l.level || 'none')}${esc(l.name)}</button>`).join('')}</div>`;
+function bindPlaces(root) { $$('[data-loc]', root).forEach((b) => b.addEventListener('click', () => selectLoc(Number(b.dataset.loc)))); }
+
+function regionsList() {
+  return `<div class="regions">${S.ov.locations.filter((l) => l.active).map((l) => {
+    const hz = l.hazards || []; const off = l.official || [];
+    const txt = hz.length ? hz.slice(0, 2).map((h) => `${h.label || HZ[h.hazard]} ${when(h.start)}`).join(' · ')
+      : off.length ? `DWD: ${off[0].event}` : l.level ? 'ohne Befund' : 'noch keine Bewertung';
+    return `<button class="region${l.id === S.sel ? ' on' : ''}" data-loc="${l.id}" type="button">${glyph(l.level || 'none')}<span class="nm">${esc(l.name)}${l.level && !l.complete ? ' <span class="tag warn">unvollständig</span>' : ''}</span><span class="t num">${l.temp === null ? '–' : `${n1(l.temp)}°`}</span><span class="rz">${esc(txt)}${off.length && hz.length ? ` · DWD: ${esc(off[0].event)}` : ''}</span></button>`;
+  }).join('')}</div>`;
+}
+
+function tlSection(a, { full = false } = {}) {
+  const loc = S.det?.location;
+  return `<div class="panel">
+    <div class="sec-head"><h2>${S.tlMode === '24' ? 'Nächste 24 Stunden' : 'Nächste 48 Stunden'}</h2><span class="mute">${esc(loc?.name || '')} · Prognose</span>
+      <div class="end seg" role="group" aria-label="Darstellung">${[['24', '24 h'], ['48', '48 h'], ['table', 'Tabelle']].map(([k, t]) => `<button type="button" data-tl="${k}" class="${S.tlMode === k ? 'on' : ''}" aria-pressed="${S.tlMode === k}">${t}</button>`).join('')}</div></div>
+    ${a ? (S.tlMode === 'table' ? `<div class="scroll">${hourlyTable(a)}</div>` : `<div id="tl" class="tl"></div>${timelineLegend(a)}`) : '<p class="mute">Noch keine Bewertung für diesen Ort.</p>'}
+    ${full && a ? '<p class="note">Hinterlegt: Zeiträume ab Orange (Prognose) und amtliche Warnungen. Die Stufenleiste zeigt je Stunde die abgeleitete Gefahr. Prognosen sind keine Messungen.</p>' : ''}
+  </div>`;
+}
+function bindTl(root, a) {
+  $$('[data-tl]', root).forEach((b) => b.addEventListener('click', () => { S.tlMode = b.dataset.tl; render(); }));
+  const host = $('#tl', root);
+  if (host && a) { drawTimeline(host, a, { hours: S.tlMode === '24' || innerWidth < 560 ? 24 : 48 }); cleanup.push(() => host._ro?.disconnect()); }
+}
+
+function hazardsDetail(a, { withReasons = true } = {}) {
+  if (!a) return '<p class="mute">Keine Bewertung vorhanden – keine Entwarnung.</p>';
   const items = [
     ...(a.measured || []).map((m) => ({ ...m, label: HZ[m.hazard] || m.hazard, kind: 'measured' })),
-    ...a.hazards.filter((h) => h.level !== 'green'),
+    ...(a.official || []).map((w) => ({ hazard: w.hazard, level: w.level, label: w.event, kind: 'official', start: w.onset, end: w.expires, w })),
+    ...(a.hazards || []).filter((h) => h.level !== 'green'),
   ];
-  if (!items.length) return '<div class="empty">Keine winterdienstrelevante Gefahr in den Modellen erkannt.</div>';
-  return `<div class="list">${items.map((h) => `
-    <div class="row">
-      <div class="line1">${chip(h.level)} <h3>${esc(h.label)}</h3> <span class="tag">${h.kind === 'measured' ? 'gemessen' : 'abgeleitet aus Prognose'}</span></div>
-      ${h.kind === 'measured' ? `<div class="meta">${esc(h.reason)}</div>` : `
-      <div class="meta">Beginn ${fTime(h.start)}${h.end ? ` – ${fTime(h.end)}` : ''} · ${h.agreement.detect}/${h.agreement.available} Modellfamilien · Sicherheit <b>${h.confidence}</b>${h.agreement.mosmix ? ' · MOSMIX bestätigt' : ''}${h.snow ? ` · Schnee 24 h: ${n1(h.snow.median24)} cm (${n1(h.snow.min24)}–${n1(h.snow.max24)})` : ''}</div>
-      <details><summary>Begründung und Modelle</summary><ul>${h.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}${h.agreement.missing.length ? `<li>Kein Signal: ${esc(h.agreement.missing.join(', '))}</li>` : ''}${(h.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>`}
-    </div>`).join('')}</div>`;
+  if (!items.length) return `<p class="mute">${a.complete ? 'Keine winterdienstrelevante Gefahr erkannt.' : 'Keine Gefahr erkannt – Datenlage unvollständig, daher keine Entwarnung.'}</p>`;
+  const KL = { measured: 'gemessen', official: 'amtlich', forecast: 'Prognose' };
+  return `<div class="hz-list">${items.map((h) => `<div class="hz">
+    <div class="l1">${badge(h.level)}<h3>${esc(h.label)}</h3><span class="tag">${KL[h.kind] || 'Prognose'}</span></div>
+    <div class="l2">${h.kind === 'measured' ? esc(h.reason)
+      : h.kind === 'official' ? `${esc(when(h.start))} bis ${esc(h.end ? when(h.end) : 'offen')}${h.w.headline ? ` · ${esc(h.w.headline)}` : ''}`
+      : `${esc(when(h.start))}${h.end ? ` bis ${esc(when(h.end))}` : ''} · ${h.agreement.detect} von ${h.agreement.available} Familien · Sicherheit ${esc(h.confidence)}${h.snow ? ` · ${n1(h.snow.median24)} cm/24 h (${n1(h.snow.min24)}–${n1(h.snow.max24)})` : ''}`}</div>
+    ${withReasons && h.kind === 'forecast' ? `<details><summary>Begründung</summary><ul>${(h.reasons || []).map((r) => `<li>${esc(r)}</li>`).join('')}${h.agreement.missing?.length ? `<li>Kein Signal: ${esc(h.agreement.missing.join(', '))}</li>` : ''}${(h.notes || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
+    ${withReasons && h.kind === 'official' && h.w.description ? `<details><summary>Warntext</summary><p class="s mute">${esc(h.w.description)}${h.w.instruction ? `<br>${esc(h.w.instruction)}` : ''}</p></details>` : ''}
+  </div>`).join('')}</div>`;
 }
 
-function warningList(ws) {
-  if (!ws?.length) return '<div class="empty">Keine aktiven amtlichen Warnungen.</div>';
-  return `<div class="list">${ws.map((w) => `
-    <div class="row"><div class="line1">${chip(w.level, w.level === 'green' ? 'nicht winterrelevant' : undefined)} <h3>${esc(w.event)}</h3></div>
-    <div class="meta">${fTime(w.onset)} – ${w.expires ? fTime(w.expires) : 'offen'} · ${esc(w.source)}</div>
-    <details><summary>${esc(w.headline)}</summary><ul><li>${esc(w.description)}</li>${w.instruction ? `<li>${esc(w.instruction)}</li>` : ''}</ul></details></div>`).join('')}</div>`;
+function days(a) {
+  const d = a?.daily || [];
+  if (!d.length) return '<p class="mute">Kein Ausblick verfügbar.</p>';
+  const lo = Math.min(-4, ...d.map((x) => x.tMinLow ?? x.tMin ?? 0)); const hi = Math.max(8, ...d.map((x) => x.tMax ?? 0));
+  const p = (v) => ((v - lo) / (hi - lo)) * 100;
+  return `<div class="days">${d.map((x, i) => `<div class="day${i >= 3 ? ' far' : ''}"><div class="d">${esc(fDay(x.day))}</div>${glyph(x.level)}
+    <div class="tt num">${n1(x.tMax)}° <span>${n1(x.tMin)}°</span></div>
+    <div class="rng" title="${n1(x.tMin)} bis ${n1(x.tMax)} °C"><i style="left:${p(x.tMin ?? 0)}%;width:${Math.max(2, p(x.tMax ?? 0) - p(x.tMin ?? 0))}%"></i><b style="left:${p(0)}%"></b></div>
+    <div class="pp">${x.snow > 0.1 ? `${n1(x.snow)} cm` : x.precip >= 0.2 ? `${n1(x.precip)} mm` : '&nbsp;'}</div></div>`).join('')}</div>`;
 }
 
-function changeList(cs) {
-  if (!cs?.length) return '<div class="empty">Keine Änderungen erfasst.</div>';
-  return `<div class="list">${cs.map((c) => `
-    <div class="row"><div class="line1">${chip(c.level, KIND[c.kind] || c.kind)} <b>${esc(c.title)}</b></div>
-    <div class="meta">${fDateTime(c.created_at)} · ${esc(c.detail || '')}${c.payload?.delta ? ` · ${esc(c.payload.delta)}` : ''}</div></div>`).join('')}</div>`;
-}
-
-function newsList(ns) {
-  if (!ns?.length) return '<div class="empty">Keine winterdienstrelevanten Meldungen in den letzten Tagen.</div>';
-  return `<div class="list">${ns.map((n) => `
-    <div class="row"><div class="line1"><span class="tag">${esc(TEMPORAL[n.temporal] || n.temporal)}</span> <a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></div>
-    <div class="meta">${esc(n.source)} · ${n.published_at ? fDateTime(n.published_at) : 'ohne Datum'}${n.regions.length ? ` · ${esc(n.regions.join(', '))}` : ''}${n.summary ? `<br>${n.ai ? '<span class="tag">KI</span> ' : ''}${esc(n.summary)}` : ''}</div></div>`).join('')}</div>`;
-}
-
-// ------------------------------------------------------------------ Stündliche Prognose (Diagramm + Tabelle)
-const segHourly = () => `<div class="seg" role="group" aria-label="Darstellung"><button data-hm="chart" class="${state.hourlyMode === 'chart' ? 'on' : ''}">Diagramm</button><button data-hm="table" class="${state.hourlyMode === 'table' ? 'on' : ''}">Tabelle</button></div>`;
-
-function hourlyBlock(a) {
-  if (!a?.hourly?.length || !a.hourly.some((r) => r.temp !== null)) return '<div class="stale-banner">Keine Modelldaten für die nächsten 48 h verfügbar.</div>';
-  if (state.hourlyMode === 'table') {
-    return `<div class="scroll"><table><thead><tr><th>Zeit</th><th class="num">Temp. °C</th><th class="num">Spanne</th><th class="num">Boden °C</th><th class="num">Taupunkt</th><th class="num">Niederschl. mm</th><th class="num">Schnee cm</th><th>Gefahren</th></tr></thead><tbody>
-      ${a.hourly.map((r) => `<tr><td>${fTime(r.time)}</td><td class="num">${n1(r.temp)}</td><td class="num">${n1(r.tempMin)} … ${n1(r.tempMax)}</td><td class="num">${n1(r.ground)}</td><td class="num">${n1(r.dew)}</td><td class="num">${n1(r.precip)}</td><td class="num">${n1(r.snow)}</td><td>${r.hazards.map((h) => esc(HZ[h] || h)).join(', ')}</td></tr>`).join('')}
-    </tbody></table></div>`;
+// ------------------------------------------------------------------ Nachrichten als Lagebild
+const newsItems = (list) => list.map((n) => `<div class="news"><time datetime="${esc(n.published_at || '')}">${n.published_at ? esc(fHm(n.published_at)) : '–'}</time>
+  <div><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>
+  <div class="m">${esc(n.source || '')}${n.published_at ? ` · ${esc(when(n.published_at))}` : ''}${n.regions?.length ? ` · ${esc(n.regions.slice(0, 3).join(', '))}` : ''}</div></div></div>`).join('');
+function groupNews(news) {
+  const g = { current: [], future: [], past: [] }; const seen = new Set();
+  for (const n of news || []) {
+    if (n.cluster && seen.has(n.cluster)) continue;
+    if (n.cluster) seen.add(n.cluster);
+    (g[n.temporal] || g.current).push(n);
   }
-  return `
-    <div class="legend"><span><i style="background:var(--series-1)"></i>Temperatur (Median der Modellfamilien)</span><span><i class="sw" style="background:var(--series-1);opacity:.25"></i>Modellspanne</span><span><i style="background:var(--series-2)"></i>Boden-/Oberflächentemp. (Modell)</span><span><i style="background:var(--text-2)"></i>0 °C</span></div>
-    <div class="chart-wrap" id="hourly-chart"></div>
-    <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>Regen/Niederschlag mm/h</span><span><i class="sw" style="background:var(--series-3)"></i>Schnee cm/h</span><span class="muted">Leiste: abgeleitete Gefahr je Stunde</span></div>`;
+  return g;
+}
+function newsBrief({ compact = false } = {}) {
+  const g = groupNews(S.news);
+  const live = [...g.current, ...g.future];
+  if (!live.length && !g.past.length) return '<p class="mute">Keine winterdienstrelevanten Meldungen in den letzten Tagen.</p>';
+  if (compact) return live.length ? `<div class="news-list">${newsItems(live.slice(0, 4))}</div>` : '<p class="mute">Nichts Aktuelles – nur zurückliegende Meldungen.</p>';
+  const lead = g.current[0] || g.future[0];
+  const col = (t, list) => `<div class="brief-col"><h3>${t}</h3>${list.length ? newsItems(list.slice(0, 8)) : '<p class="empty">Keine Meldungen.</p>'}</div>`;
+  return `${lead ? `<div class="brief-lead"><span class="k">Wichtigste Entwicklung · ${esc(lead.source || '')}${lead.published_at ? `, ${esc(when(lead.published_at))}` : ''}</span><a href="${esc(lead.url)}" target="_blank" rel="noopener noreferrer">${esc(lead.title)}</a>${lead.summary ? `<p class="mute s">${lead.ai ? 'KI-Zusammenfassung: ' : ''}${esc(lead.summary)}</p>` : ''}</div>` : ''}
+    <div class="brief-cols">${col('Aktuell', g.current.filter((n) => n !== lead))}${col('Angekündigt', g.future.filter((n) => n !== lead))}${col('Zurückliegend', g.past)}</div>`;
 }
 
-const HZ_LEVEL = { snow: 'orange', freezing_rain: 'red', freezing_wet: 'orange', refreeze: 'orange', hoarfrost: 'orange', ground_frost: 'yellow', temp_drop: 'yellow', zero_crossing: 'yellow' };
-const LVL_IDX = { green: 0, yellow: 1, orange: 2, red: 3 };
+function dataNote(a) {
+  if (!a) return `<div class="sec"><div class="alert page-alert">${warnIco}<div><b>Noch keine Bewertung</b>Die ersten Daten werden abgerufen. Bis dahin gilt keine Entwarnung.</div></div></div>`;
+  const issues = a.dataIssues || [];
+  if (!issues.length && a.complete) return '';
+  return `<div class="sec tight"><div class="alert page-alert" role="alert">${warnIco}<div><b>Datenlage eingeschränkt – keine Entwarnung ableiten</b>${esc(issues.join(' · '))}</div></div></div>`;
+}
+const pageHead = (title, sub) => `<div class="page-head"><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ''}</div>`;
 
-function bindHourly(a) {
-  document.querySelectorAll('[data-hm]').forEach((b) => b.addEventListener('click', () => { state.hourlyMode = b.dataset.hm; render(); }));
-  const host = $('#hourly-chart');
-  if (!host) return;
-  const rows = a.hourly;
-  const W = Math.max(320, host.clientWidth || 600);
-  const L = 34; const R = 8; const Ht = 170; const Hp = 70; const Hz = 12; const gap = 14;
-  const H = Ht + gap + Hz + 6 + Hp + 22;
-  const x = (i) => L + (i + 0.5) * ((W - L - R) / rows.length);
-  const bw = Math.max(2, (W - L - R) / rows.length - 2);
-  const temps = rows.flatMap((r) => [r.tempMin, r.tempMax, r.ground]).filter((v) => v !== null);
-  let lo = Math.floor(Math.min(-2, ...temps) - 1); let hi = Math.ceil(Math.max(3, ...temps) + 1);
-  const yT = (v) => 8 + (hi - v) / (hi - lo) * (Ht - 16);
-  const pMax = Math.max(1, ...rows.map((r) => Math.max(r.precip || 0, r.snow || 0)));
-  const pTop = Ht + gap + Hz + 6;
-  const yP = (v) => pTop + Hp - (v / pMax) * Hp;
-  const path = (key) => rows.map((r, i) => (r[key] === null ? null : `${x(i).toFixed(1)},${yT(r[key]).toFixed(1)}`)).reduce((acc, p) => { if (p === null) { acc.push(''); return acc; } acc[acc.length - 1] += (acc[acc.length - 1] ? ' L' : 'M') + p; return acc; }, ['']).filter(Boolean).join(' ');
-  const band = (() => {
-    const up = rows.map((r, i) => (r.tempMax === null ? null : `${x(i).toFixed(1)},${yT(r.tempMax).toFixed(1)}`)).filter(Boolean);
-    const dn = rows.map((r, i) => (r.tempMin === null ? null : `${x(i).toFixed(1)},${yT(r.tempMin).toFixed(1)}`)).filter(Boolean).reverse();
-    return up.length ? `M${up.join(' L')} L${dn.join(' L')} Z` : '';
-  })();
-  const ticks = []; const step = hi - lo > 12 ? 4 : 2;
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
-  const svg = [`<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Temperatur und Niederschlag der nächsten 48 Stunden">`];
-  for (const v of ticks) svg.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${yT(v)}" y2="${yT(v)}"/><text x="${L - 6}" y="${yT(v) + 4}" text-anchor="end">${v}°</text>`);
-  svg.push(`<line class="zero" x1="${L}" x2="${W - R}" y1="${yT(0)}" y2="${yT(0)}"/>`);
-  svg.push(`<path class="band" d="${band}"/><path class="gline" d="${path('ground')}"/><path class="tline" d="${path('temp')}"/>`);
-  // Gefahrenleiste
-  rows.forEach((r, i) => {
-    const l = r.hazards.reduce((m, h) => (LVL_IDX[HZ_LEVEL[h] || 'yellow'] > LVL_IDX[m] ? HZ_LEVEL[h] || 'yellow' : m), 'green');
-    if (r.hazards.length) svg.push(`<rect x="${x(i) - bw / 2}" y="${Ht + gap}" width="${bw}" height="${Hz}" rx="2" fill="var(--s-${l})"/>`);
-  });
-  // Niederschlag (eigene Achse, eigenes Diagramm)
-  svg.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${pTop + Hp}" y2="${pTop + Hp}"/><text x="${L - 6}" y="${pTop + 8}" text-anchor="end">${n1(pMax)}</text><text x="${L - 6}" y="${pTop + Hp}" text-anchor="end">0</text>`);
-  rows.forEach((r, i) => {
-    const s = r.snow || 0; const p = Math.max(0, (r.precip || 0));
-    const isSnow = s >= 0.05;
-    const v = isSnow ? s : p;
-    if (v > 0.01) svg.push(`<rect class="${isSnow ? 'snow' : 'rain'}" x="${x(i) - bw / 2}" y="${yP(v)}" width="${bw}" height="${Math.max(1, pTop + Hp - yP(v))}" rx="2"/>`);
-  });
-  rows.forEach((r, i) => { if (i % 6 === 0) svg.push(`<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${fHour(r.time)}</text>`); if (fHour(r.time) === '00' && i) svg.push(`<line class="grid" x1="${x(i) - (W - L - R) / rows.length / 2}" x2="${x(i) - (W - L - R) / rows.length / 2}" y1="4" y2="${H - 20}"/>`); });
-  svg.push(`<line class="xh" id="xh" x1="0" x2="0" y1="4" y2="${H - 20}" visibility="hidden"/>`);
-  svg.push(`<rect id="hit" x="${L}" y="0" width="${W - L - R}" height="${H - 18}" fill="transparent"/>`);
-  svg.push('</svg>');
-  host.innerHTML = svg.join('');
-  const tip = $('#tooltip'); const xh = $('#xh', host); const hit = $('#hit', host); const svgEl = $('svg', host);
-  const move = (ev) => {
-    const pt = svgEl.getBoundingClientRect();
-    const px = (ev.clientX - pt.left) * (W / pt.width);
-    const i = Math.max(0, Math.min(rows.length - 1, Math.floor((px - L) / ((W - L - R) / rows.length))));
-    const r = rows[i];
-    xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
-    const FAM = { dwd: 'DWD ICON', ecmwf: 'ECMWF/KNMI', noaa: 'NOAA GFS', meteofrance: 'Météo-France', ukmo: 'UK Met Office' };
-    const fam = Object.entries(r.perFamily || {}).map(([f, v]) => `${esc(FAM[f] || f)}: ${n1(v)} °C`).join('<br>');
-    tip.innerHTML = `<b>${fTime(r.time)}</b>Temperatur ${n1(r.temp)} °C (${n1(r.tempMin)} … ${n1(r.tempMax)})<br>Boden/Oberfl. ${n1(r.ground)} °C · Taupunkt ${n1(r.dew)} °C<br>Niederschlag ${n1(r.precip)} mm · Schnee ${n1(r.snow)} cm${r.mosmixTemp !== null ? `<br>MOSMIX ${n1(r.mosmixTemp)} °C` : ''}${r.hazards.length ? `<br><b>${r.hazards.map((h) => esc(HZ[h] || h)).join(', ')}</b>` : ''}<br><span class="muted">${fam}</span>`;
-    tip.hidden = false;
-    const tx = Math.min(window.innerWidth - 270, ev.clientX + 14);
-    tip.style.left = `${Math.max(4, tx)}px`; tip.style.top = `${Math.max(4, ev.clientY - 20)}px`;
-  };
-  hit.addEventListener('pointermove', move);
-  hit.addEventListener('pointerdown', move);
-  hit.addEventListener('pointerleave', () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); });
+// ------------------------------------------------------------------ Ansicht: Lage
+function vLage() {
+  const el = $('#v-lage'); const R = region(); const a = S.det?.assessment;
+  el.innerHTML = `${hero(R)}
+  <div class="wrap">
+    <div class="sec">${placesBar()}</div>
+    <div class="sec">${tlSection(a)}</div>
+    <div class="sec"><div class="grid">
+      <div class="c7 desk-only"><div class="sec-head"><h2>Karte</h2><span class="mute">Radar, Zugrichtung, Warngebiete</span><a class="end" href="#karte">Vergrößern</a></div><div class="map-wrap map-mid" id="map"></div></div>
+      <div class="c5"><div class="sec-head"><h2>Einsatzgebiete</h2><span class="mute">Stufe · Gefahr · Temperatur</span></div>${regionsList()}</div>
+    </div></div>
+    <div class="sec"><div class="grid">
+      <div class="c7"><div class="sec-head"><h2>Gefahren · ${esc(S.det?.location?.name || '')}</h2><a class="end" href="#prognose">Modellvergleich</a></div>${hazardsDetail(a, { withReasons: false })}${a && (a.hazards || []).some((h) => h.level !== 'green') ? `<div class="agree-wrap">${agreement(a, { compact: true })}</div>` : ''}</div>
+      <div class="c5"><div class="sec-head"><h2>Lagebild</h2><span class="mute">ergänzend</span><a class="end" href="#lagebild">Alle</a></div>${newsBrief({ compact: true })}</div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Sieben Tage</h2><span class="mute">${esc(S.det?.location?.name || '')} · ab Tag 4 deutlich unsicherer</span></div>${days(a)}</div>
+  </div>`;
+  const stop = mountSky($('#sky', el), skyFor(a)); if (typeof stop === 'function') cleanup.push(stop);
+  bindPlaces(el); bindTl(el, a);
+  const mh = $('#map', el);
+  if (mh && mh.offsetParent !== null) mountMapInto(mh, true);
+}
+function mountMapInto(host, compact) {
+  if (!S.map) { host.innerHTML = '<div class="map-empty">Kartendaten nicht verfügbar – Server nicht erreichbar.</div>'; return; }
+  const m = mountMap(host, S.map, { places: S.ov.locations, selected: S.sel, onSelect: selectLoc, compact });
+  cleanup.push(() => m.destroy());
 }
 
-// ------------------------------------------------------------------ Prognose: 7 Tage + Modellvergleich
-function renderPrognose() {
-  const el = $('#view-prognose');
-  const a = state.detail?.assessment;
-  if (!a) { el.innerHTML = staleBanner(null); return; }
-  const days = a.daily || [];
-  const lo = Math.min(-5, ...days.map((d) => d.tMinLow ?? 0)); const hi = Math.max(10, ...days.map((d) => d.tMax ?? 0));
-  const px = (v) => ((v - lo) / (hi - lo)) * 100;
-  el.innerHTML = `
-    ${staleBanner(a)}
-    <div class="card"><h2>Sieben-Tage-Ausblick <span class="tag">Median der Modellfamilien</span></h2>
-      <div class="days">${days.map((d) => `
-        <div class="day"><div><b>${fDay(d.day)}</b><br>${chip(d.level)}</div>
-          <div><div class="rng"><span data-l="${px(d.tMin ?? 0)}" data-w="${Math.max(1, px(d.tMax ?? 0) - px(d.tMin ?? 0))}"></span><i class="zl" data-z="${px(0)}"></i></div>
-          <div class="small muted">${n1(d.tMin)} … ${n1(d.tMax)} °C (tiefster Modellwert ${n1(d.tMinLow)} °C) · ${d.hazards.map((h) => esc(HZ[h] || h)).join(', ') || 'keine Gefahr'}</div></div>
-          <div class="small amt">${n1(d.precip)} mm<br>${d.snow > 0 || d.snowMax > 0 ? `${n1(d.snow)} cm Schnee${d.snowMax > d.snow ? ` (bis ${n1(d.snowMax)})` : ''}` : ''}</div></div>`).join('')}</div>
-      <p class="small muted">Ab Tag 4 nimmt die Vorhersagegüte deutlich ab; Gefahren > 72 h werden höchstens als „Gelb – beobachten“ eingestuft.</p>
-    </div>
-    <div class="card"><h2>Vergleich der Wettermodelle (nächste 48 h)</h2>
-      ${modelMatrix(a.models)}
-      <p class="small muted">Modelle derselben Familie (z. B. ICON-D2 und ICON-EU, HARMONIE mit IFS-Randwerten) zählen nicht als unabhängige Bestätigung. MOSMIX (Station ${esc(a.mosmixStation || '–')}) ist eine statistische Nachbearbeitung von ICON und IFS und wird nur als Zusatzhinweis gewertet.</p>
-    </div>`;
-  el.querySelectorAll('.rng span').forEach((s) => { s.style.left = `${s.dataset.l}%`; s.style.width = `${s.dataset.w}%`; });
-  el.querySelectorAll('.rng .zl').forEach((s) => { s.style.left = `${s.dataset.z}%`; });
+// ------------------------------------------------------------------ Ansicht: Prognose
+function vPrognose() {
+  const el = $('#v-prognose'); const a = S.det?.assessment;
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Prognose', `${esc(S.det?.location?.name || '')} · Zeitleiste, Modellvergleich und Begründung`)}
+    <div class="sec tight">${placesBar()}</div>
+    ${dataNote(a)}
+    <div class="sec">${tlSection(a, { full: true })}</div>
+    <div class="sec"><div class="grid">
+      <div class="c6"><div class="sec-head"><h2>Übereinstimmung der Modelle</h2></div>${a ? agreement(a) : '<p class="mute">–</p>'}</div>
+      <div class="c6"><div class="sec-head"><h2>Temperatur je Modellfamilie</h2><span class="mute">48 h · Median hervorgehoben</span></div><div id="fam" class="fam"></div>
+        <details class="more"><summary>Alle Einzelmodelle</summary><div class="scroll">${a ? modelTable(a) : ''}</div></details></div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Gefahren mit Begründung</h2></div>${hazardsDetail(a)}</div>
+    <div class="sec"><div class="sec-head"><h2>Sieben Tage</h2><span class="mute">ab Tag 4 deutlich unsicherer</span></div>${days(a)}</div>
+  </div>`;
+  bindPlaces(el); bindTl(el, a);
+  const f = $('#fam', el); if (f && a) { drawFamilies(f, a); cleanup.push(() => f._ro?.disconnect()); }
 }
 
-function modelMatrix(models) {
-  const order = ['freezing_rain', 'snow', 'freezing_wet', 'refreeze', 'hoarfrost', 'ground_frost', 'temp_drop', 'zero_crossing'];
-  const cols = order.filter((h) => models.some((m) => m.hazards.some((x) => x.hazard === h)));
-  const sh = (iso) => fmt(iso, { weekday: 'short', hour: '2-digit' }).replace(' Uhr', '');
-  return `<div class="scroll"><table><thead><tr><th>Modell</th><th class="num">Min °C</th><th class="num">Max °C</th><th class="num">Niederschl. mm</th><th class="num">Schnee cm</th>${cols.map((h) => `<th>${esc(HZ[h])}</th>`).join('')}<th>Daten bis</th></tr></thead><tbody>
-    ${models.map((m) => `<tr><td><b>${esc(m.label)}</b> <span class="muted">${esc(m.provider)}</span><br><span class="muted small">Familie ${esc(m.family)} · ${esc(m.res)}</span>${m.note ? `<br><span class="muted small">${esc(m.note)}</span>` : ''}</td>
-      <td class="num">${n1(m.minT)}</td><td class="num">${n1(m.maxT)}</td><td class="num">${n1(m.precip)}</td><td class="num">${m.snow === null ? '–' : n1(m.snow)}</td>
-      ${cols.map((h) => { const x = m.hazards.find((y) => y.hazard === h); return `<td>${x ? `<b>ab ${esc(sh(x.start))}</b>` : '<span class="muted">–</span>'}</td>`; }).join('')}
-      <td class="small">${fDateTime(m.validUntil)}</td></tr>`).join('')}
-  </tbody></table></div><p class="small muted">Zellen: frühester Beginn der Gefahr im jeweiligen Modell (48 h). „–“ = kein Signal.</p>`;
+// ------------------------------------------------------------------ Ansicht: Karte
+function vKarte() {
+  const el = $('#v-karte');
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Karte', 'DWD-Radar (gemessen und 2-h-Vorhersage), Zugrichtung, amtliche Warngebiete und Einsatzgebiete')}
+    <div class="sec tight"><div class="grid"><div class="c8"><div class="map-wrap map-tall" id="map"></div>
+      <p class="note">Bewusst ohne Kartenhintergrund: dargestellt werden nur echte Daten. Ringe im Abstand von 25 km um den Regionsmittelpunkt, graue Punkte sind nicht überwachte Bezugsorte. Zugrichtung aus der Verlagerung des Niederschlagsschwerpunkts (Näherung).</p></div>
+      <div class="c4">${regionsList()}</div></div></div></div>`;
+  bindPlaces(el);
+  mountMapInto($('#map', el), false);
 }
 
-// ------------------------------------------------------------------ Nachrichten
-async function renderNews() {
-  const el = $('#view-nachrichten');
-  el.innerHTML = '<div class="card empty">Lade…</div>';
-  const r = await api('/api/news?hours=120');
-  const groups = { current: [], future: [], past: [] };
-  const seen = new Set();
-  for (const n of r.news) {
-    if (n.temporal === 'irrelevant') continue;
-    if (seen.has(n.cluster)) { const g = Object.values(groups).flat().find((x) => x.cluster === n.cluster); if (g) (g.dups ||= []).push(n); continue; }
-    seen.add(n.cluster); (groups[n.temporal] || groups.current).push(n);
+// ------------------------------------------------------------------ Ansicht: Lagebild
+function vLagebild() {
+  const el = $('#v-lagebild');
+  const offs = []; const idx = new Map();
+  for (const l of S.ov.locations.filter((x) => x.active)) {
+    for (const o of l.official || []) {
+      const k = `${o.event}|${o.onset}`;
+      if (idx.has(k)) { idx.get(k).locs.push(l.name); continue; }
+      const e = { ...o, locs: [l.name] }; idx.set(k, e); offs.push(e);
+    }
   }
-  const block = (title, list) => `<div class="card"><h2>${title}</h2>${list.length ? `<div class="list">${list.map((n) => `
-    <div class="row"><div class="line1"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></div>
-    <div class="meta">${esc(n.source)} · ${n.published_at ? fDateTime(n.published_at) : 'ohne Datum'}${n.regions.length ? ` · ${esc(n.regions.join(', '))}` : ''}${n.cluster.startsWith('dwd:') ? ' · <span class="tag">beruht auf DWD-Warnung</span>' : ''}
-    ${n.summary ? `<br>${n.ai ? '<span class="tag">KI-Zusammenfassung</span> ' : ''}${esc(n.summary)}` : ''}
-    ${n.dups?.length ? `<br>Auch berichtet von: ${n.dups.map((d) => `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.source)}</a>`).join(', ')}` : ''}</div></div>`).join('')}</div>` : '<div class="empty">Keine Meldungen.</div>'}</div>`;
-  el.innerHTML = `<div class="note">Nachrichten sind <b>ergänzende Lageinformation</b> aus öffentlichen Feeds (nur Überschrift, Quelle, Datum, Link). Sie verändern die Warnstufe nicht und lösen keine Benachrichtigung aus.</div>
-    ${block('Aktuelle Lage', groups.current)}${block('Angekündigt', groups.future)}${block('Vergangene Ereignisse', groups.past)}`;
+  offs.sort((x, y) => LI(y.level) - LI(x.level));
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Lagebild', 'Amtliche Warnungen und regionale Meldungen – kompakt')}
+    <div class="sec tight"><div class="sec-head"><h2>Amtliche Warnungen</h2><span class="mute">Deutscher Wetterdienst</span></div>
+      ${offs.length ? `<div class="hz-list">${offs.map((o) => `<div class="hz"><div class="l1">${badge(o.level)}<h3>${esc(o.event)}</h3><span class="tag">amtlich</span></div><div class="l2">${esc(when(o.onset))} bis ${esc(o.expires ? when(o.expires) : 'offen')} · ${esc(o.locs.join(', '))}</div></div>`).join('')}</div>` : '<p class="mute">Keine aktiven amtlichen Warnungen für die Einsatzgebiete.</p>'}</div>
+    <div class="sec"><div class="sec-head"><h2>Regionale Meldungen</h2><span class="mute">Überschrift, Quelle, Zeit, Region – Link zur Originalquelle</span></div>
+      ${newsBrief()}
+      <p class="note">Ergänzende Information aus öffentlichen Feeds. Meldungen verändern keine Warnstufe und lösen keine Benachrichtigung aus; Inhalte werden als ungeprüfte externe Daten behandelt.</p></div>
+  </div>`;
 }
 
-// ------------------------------------------------------------------ Verlauf
-async function renderVerlauf() {
-  const el = $('#view-verlauf');
-  const d = state.detail;
-  const h = await api('/api/history');
-  const lh = d?.levelHistory || [];
-  const strip = lh.length ? (() => {
-    const W = 600; const n = lh.length;
-    return `<svg class="chart" viewBox="0 0 ${W} 40" role="img" aria-label="Warnstufen der letzten 7 Tage">${lh.map((x, i) => `<rect x="${(i / n) * W}" y="4" width="${Math.max(1, W / n)}" height="20" fill="var(--s-${x.level})" ${x.complete ? '' : 'opacity=".45"'}/>`).join('')}<text x="0" y="38">${fDateTime(lh[0].created_at)}</text><text x="${W}" y="38" text-anchor="end">jetzt</text></svg><p class="small muted">Blasse Abschnitte: Bewertung mit unvollständiger Datenlage.</p>`;
-  })() : '<div class="empty">Noch kein Verlauf.</div>';
-  el.innerHTML = `
-    <div class="card"><h2>Warnstufen-Verlauf ${esc(d?.location.name || '')} (7 Tage)</h2>${strip}</div>
-    <div class="grid2">
-      <div class="card"><h2>Prognoseänderungen (alle Orte)</h2>${changeList(h.changes.slice(0, 40))}</div>
-      <div class="card"><h2>Gesendete Benachrichtigungen</h2>${h.notifications.length ? `<div class="list">${h.notifications.slice(0, 40).map((x) => `
-        <div class="row"><div class="line1">${chip(x.level, x.status === 'sent' ? 'gesendet' : x.status === 'deferred' ? 'Nachtruhe' : x.status === 'no_channel' ? 'kein Kanal' : x.status)} <span class="muted small">${fDateTime(x.created_at)} · ${esc(x.channels || '')}</span></div>
-        <details><summary>${esc(x.text.split('\n')[0].slice(0, 120))}</summary><pre class="mono" style="white-space:pre-wrap">${esc(x.text)}</pre></details>${x.error ? `<div class="msg err">${esc(x.error)}</div>` : ''}</div>`).join('')}</div>` : '<div class="empty">Noch keine Benachrichtigungen.</div>'}</div>
-    </div>
-    <div class="card"><h2>Amtliche Warnungen – Historie</h2>${(d?.warningHistory || []).length ? `<div class="scroll"><table><thead><tr><th>Ereignis</th><th>Gültig</th><th>Stufe</th><th>Erstmals gesehen</th><th>Beendet</th></tr></thead><tbody>${d.warningHistory.map((w) => `<tr><td>${esc(w.event)}</td><td>${fDateTime(w.onset)} – ${w.expires ? fDateTime(w.expires) : 'offen'}</td><td>${chip(w.level)}</td><td>${fDateTime(w.first_seen)}</td><td>${w.ended_at ? fDateTime(w.ended_at) : 'aktiv'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Keine Warnungen erfasst.</div>'}</div>`;
-}
-
-// ------------------------------------------------------------------ Quellen
-async function renderQuellen() {
-  const el = $('#view-quellen');
-  const s = await api('/api/sources');
-  const label = { warnings: 'DWD-Warnungen (WFS, Ersatz: Bright Sky)', observations: 'DWD-Stationsmessung (Bright Sky)', radar: 'DWD-Radar RV (Bright Sky)', models: 'Open-Meteo Multi-Modell', mosmix: 'DWD MOSMIX + Messreihe (Bright Sky)', news: 'Nachrichtenmonitor gesamt' };
-  const main = s.status.filter((r) => !r.source.includes(':'));
-  const sub = s.status.filter((r) => r.source.includes(':'));
-  const row = (r) => `<tr><td>${esc(label[r.source] || r.source)}${r.location ? `<br><span class="muted">${esc(r.location)}</span>` : ''}</td><td>${r.stale ? '<span class="tag-stale">veraltet / fehlt</span>' : chip('green', 'aktuell')}</td><td>${r.last_success ? `${fDateTime(r.last_success)}<br><span class="muted">${rel(r.last_success)}</span>` : 'nie'}</td><td class="num">${r.consecutive_failures}</td><td class="small">${esc(r.last_error || '')}</td></tr>`;
-  el.innerHTML = `
-    <div class="card"><h2>Status der Datenquellen</h2><div class="scroll"><table><thead><tr><th>Quelle</th><th>Zustand</th><th>Letzte erfolgreiche Aktualisierung</th><th class="num">Fehler in Folge</th><th>Letzter Fehler</th></tr></thead><tbody>${main.map(row).join('') || '<tr><td colspan="5" class="empty">Noch keine Abrufe.</td></tr>'}</tbody></table></div>
-      <p class="small muted">Abrufintervalle: Warnungen ${s.intervals.warnings} min · Radar ${s.intervals.radar} min · Messungen ${s.intervals.observations} min · Modelle ${s.intervals.models} min · MOSMIX ${s.intervals.mosmix} min · Nachrichten ${s.intervals.news} min.</p></div>
-    <div class="card"><h2>Nachrichten- und Verkehrsquellen</h2><div class="scroll"><table><thead><tr><th>Feed</th><th>Zustand</th><th>Letzter Erfolg</th><th class="num">Fehler</th><th>Letzter Fehler</th></tr></thead><tbody>${sub.map((r) => row({ ...r, source: (s.feeds.find((f) => `news:${f.id}` === r.source)?.name) || r.source })).join('') || '<tr><td colspan="5" class="empty">Noch keine Abrufe.</td></tr>'}</tbody></table></div></div>
-    <div class="card"><h2>Wettermodelle</h2><div class="scroll"><table><thead><tr><th>Modell</th><th>Anbieter</th><th>Familie</th><th>Auflösung</th><th>Reichweite</th><th>Läufe</th></tr></thead><tbody>${Object.entries(s.models).map(([id, m]) => `<tr><td>${esc(m.label)} <span class="muted mono">${esc(id)}</span></td><td>${esc(m.provider)}</td><td>${esc(s.families[m.family] || m.family)}</td><td>${esc(m.res)}</td><td>${esc(m.range)}</td><td>${esc(m.runs)}</td></tr>`).join('')}</tbody></table></div></div>
-    <div class="note">Quellenangaben: Deutscher Wetterdienst (DWD Open Data, CC BY 4.0 / GeoNutzV) – Warnungen, Messungen, Radar, MOSMIX; Bright Sky (brightsky.dev); Open-Meteo.com (CC BY 4.0) mit Modellen von DWD, ECMWF, NOAA, Météo-France, KNMI, UK Met Office; Autobahn GmbH des Bundes; Nachrichten-Überschriften mit Link zur Originalquelle.</div>`;
-}
-
-// ------------------------------------------------------------------ Einstellungen
-function renderSettings() {
-  const el = $('#view-einstellungen');
-  const o = state.overview; const s = o.settings;
-  const lvOpt = (sel) => ['green', 'yellow', 'orange', 'red'].map((l) => `<option value="${l}" ${l === sel ? 'selected' : ''}>${LV[l].name}</option>`).join('');
-  el.innerHTML = `
-    <div class="card"><h2>Benachrichtigung</h2>
-      <p class="small">Telegram: ${o.channels.telegram ? chip('green', 'eingerichtet') : chip('orange', 'nicht eingerichtet')} · ntfy: ${o.channels.ntfy ? chip('green', 'eingerichtet') : '<span class="muted">nicht eingerichtet</span>'} · KI-Nachrichtenauswertung: ${o.ai ? 'aktiv' : 'aus'}</p>
-      <div class="note">Empfänger und Zugangsdaten werden ausschließlich serverseitig (Umgebungsvariablen) gespeichert. <b>Wichtig:</b> Push-Nachrichten können durch „Nicht stören“, Fokus-Modi oder Energiesparfunktionen unterdrückt werden. Für nächtliche Rot-Warnungen den Telegram-Chat bzw. die ntfy-App in den Geräteeinstellungen als Ausnahme zulassen.</div>
-    </div>
-    <div class="card"><h2>Verwaltung</h2>
-      ${o.adminEnabled ? '' : '<div class="stale-banner">Die Verwaltung ist serverseitig gesperrt (ADMIN_TOKEN nicht gesetzt).</div>'}
-      <div class="form"><label>Admin-Token (wird nur in diesem Browser gespeichert)<span class="inline"><input type="password" id="tok" value="${esc(adminToken())}" autocomplete="off" style="flex:1"><button class="btn" id="tok-save">Speichern</button></span></label><div id="tok-msg" class="msg"></div></div>
-    </div>
-    <div class="card"><h2>Einsatzgebiete</h2>
-      <div class="list">${o.locations.map((l) => `<div class="row"><div class="line1"><b>${esc(l.name)}</b> <span class="muted small">${l.postcode || ''} · ${n1(l.lat)}, ${n1(l.lon)}</span> ${l.active ? chip(l.level || 'none', l.level ? LV[l.level].name : 'aktiv') : '<span class="tag">inaktiv</span>'}
-        <span style="margin-left:auto"><button class="btn small" data-act="${l.id}" data-on="${l.active ? 0 : 1}">${l.active ? 'Deaktivieren' : 'Aktivieren'}</button> <button class="btn small" data-del="${l.id}">Löschen</button></span></div></div>`).join('')}</div>
-      <div class="form" style="margin-top:12px">
-        <label>Ort oder PLZ suchen<span class="inline"><input id="q" placeholder="z. B. Cremlingen oder 38162" style="flex:1"><button class="btn" id="q-go">Suchen</button></span></label>
-        <div id="q-res"></div>
-        <div class="inline"><label>Name<input id="nl-name"></label><label>Breite<input id="nl-lat" inputmode="decimal" size="8"></label><label>Länge<input id="nl-lon" inputmode="decimal" size="8"></label><button class="btn primary" id="nl-add">Hinzufügen</button></div>
-        <div id="loc-msg" class="msg"></div>
+// ------------------------------------------------------------------ Ansicht: Verlauf (inkl. Rückmeldungen, Berichte)
+const OUTCOME = { occurred: 'Gefahr eingetreten', not_occurred: 'Nicht eingetreten', earlier: 'Früher eingetreten', later: 'Später eingetreten', missed: 'Nicht erkannt' };
+const NSTAT = { sent: 'gesendet', deferred: 'Nachtruhe', no_channel: 'kein Kanal', failed: 'Fehler', partial: 'teilweise' };
+async function vVerlauf() {
+  const el = $('#v-verlauf');
+  el.innerHTML = `<div class="wrap">${pageHead('Verlauf')}<p class="mute">Lade …</p></div>`;
+  const locs = S.ov.locations.filter((l) => l.active);
+  const [fb, rp, ...dets] = await Promise.all([
+    api('/api/feedback').catch(() => null), api('/api/reports').catch(() => ({ reports: [] })),
+    ...locs.map((l) => (l.id === S.sel && S.det ? Promise.resolve(S.det) : api(`/api/location/${l.id}`).catch(() => null))),
+  ]);
+  if (S.view !== 'verlauf') return;
+  const t0 = Date.now() - 7 * 24 * H; const span = 7 * 24 * H;
+  const strip = (l, d) => {
+    const lh = d?.levelHistory || [];
+    if (!lh.length) return `<div class="strip"><span>${esc(l.name)}</span><span class="dim s">noch kein Verlauf</span></div>`;
+    const rects = lh.map((x, i) => {
+      const s = Math.max(t0, Date.parse(x.created_at)); const e = lh[i + 1] ? Date.parse(lh[i + 1].created_at) : Date.now();
+      return `<rect x="${(((s - t0) / span) * 100).toFixed(2)}%" width="${Math.max(0.15, ((e - s) / span) * 100).toFixed(2)}%" y="3" height="14" class="lv lv-${x.level}" fill="var(--c)"${x.complete ? '' : ' opacity=".35"'}/>`;
+    }).join('');
+    return `<div class="strip"><span>${esc(l.name)}</span><svg role="img" aria-label="Stufenverlauf ${esc(l.name)}, sieben Tage">${rects}</svg></div>`;
+  };
+  const canAdmin = !!adminToken() && S.ov.adminEnabled;
+  const fbForm = (type, id) => `<form class="fb" data-type="${type}" data-id="${esc(id)}"><select aria-label="Ergebnis">${Object.entries(OUTCOME).filter(([k]) => k !== 'missed').map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><input type="number" step="0.5" min="0" max="72" placeholder="± h" aria-label="Abweichung in Stunden"><input placeholder="Notiz (optional)" aria-label="Notiz" maxlength="1000"><button class="btn small" type="submit">Speichern</button></form>`;
+  const relevant = (S.hist?.changes || []).filter((c) => ['new', 'phase_change', 'escalation', 'earlier', 'more_snow', 'colder', 'official_new', 'measured', 'short_term'].includes(c.kind)).slice(0, 25);
+  const st = fb?.stats || {};
+  const days7 = Array.from({ length: 8 }, (_, i) => t0 + i * 24 * H);
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Verlauf', 'Warnstufen der letzten sieben Tage, Rückmeldungen zur Prognosequalität, Berichte und Benachrichtigungen')}
+    <div class="sec tight"><div class="strips">${locs.map((l, i) => strip(l, dets[i])).join('')}
+      <div class="strip axis"><span></span><div>${days7.map((d) => `<i>${esc(new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', weekday: 'short' }).format(new Date(d)))}</i>`).join('')}</div></div></div>
+      <p class="note">Blasse Abschnitte: Bewertung bei unvollständiger Datenlage.</p></div>
+    <div class="sec"><div class="grid">
+      <div class="c7"><div class="sec-head"><h2>Prognosequalität bewerten</h2><span class="mute">vergangene Meldungen</span></div>
+        ${canAdmin ? '' : '<p class="note">Zum Speichern von Rückmeldungen das Admin-Token unter „Einstellungen“ hinterlegen.</p>'}
+        <div class="row-list">${relevant.length ? relevant.slice(0, 8).map((c) => `<div class="row-item col"><div class="l1">${badge(c.level, KIND[c.kind] || c.kind)}<b>${esc(c.title)}</b></div><div class="dim s">${esc(S.ov.locations.find((l) => l.id === c.location_id)?.name || '')} · ${esc(fDmHm(c.created_at))}${c.payload?.start ? ` · erwartet ${esc(fWdHm(c.payload.start))}` : ''}</div>${canAdmin ? fbForm('change', c.id) : ''}</div>`).join('') : '<p class="empty">Noch keine bewertbaren Meldungen.</p>'}</div>
+        ${relevant.length > 8 ? `<details class="more"><summary>Ältere Meldungen (${relevant.length - 8})</summary><div class="row-list">${relevant.slice(8).map((c) => `<div class="row-item col"><div class="l1">${badge(c.level, KIND[c.kind] || c.kind)}<b>${esc(c.title)}</b></div><div class="dim s">${esc(S.ov.locations.find((l) => l.id === c.location_id)?.name || '')} · ${esc(fDmHm(c.created_at))}</div>${canAdmin ? fbForm('change', c.id) : ''}</div>`).join('')}</div></details>` : ''}
+        <details class="more"><summary>Nicht erkannte Gefahr melden</summary>
+          <form class="form" id="missed"><div class="fields">
+            <label class="f">Einsatzgebiet<select id="m-loc">${locs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></label>
+            <label class="f">Gefahr<select id="m-hz">${['freezing_wet', 'freezing_rain', 'snow', 'hoarfrost', 'refreeze', 'ground_frost'].map((h) => `<option value="${h}">${HZ[h]}</option>`).join('')}</select></label>
+            <label class="f">Zeitpunkt<input id="m-time" type="datetime-local"></label>
+            <label class="f grow">Notiz<input id="m-note" maxlength="1000" placeholder="z. B. Brücke glatt gegen 05:30"></label></div>
+            <div><button class="btn" type="submit"${canAdmin ? '' : ' disabled'}>Melden</button> <span class="msg" id="m-msg"></span></div></form></details>
       </div>
-    </div>
-    <div class="card"><h2>Warnschwellen</h2>
-      <div class="form">
-        <div class="inline"><label>Benachrichtigen ab<select id="s-min">${lvOpt(s.notifyMinLevel)}</select></label><label>Nachts nur ab<select id="s-night">${lvOpt(s.nightMinLevel)}</select></label>
-          <label>Nachtruhe<select id="s-q"><option value="1" ${s.quietHours.enabled ? 'selected' : ''}>an</option><option value="0" ${s.quietHours.enabled ? '' : 'selected'}>aus</option></select></label><label>von<input id="s-qs" type="number" min="0" max="23" value="${s.quietHours.start}" size="3"></label><label>bis<input id="s-qe" type="number" min="0" max="23" value="${s.quietHours.end}" size="3"></label></div>
-        <label>Bei Gelb trotzdem melden für<span class="inline">${['snow', 'freezing_rain', 'freezing_wet', 'hoarfrost', 'refreeze', 'ground_frost'].map((h) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" class="s-y" value="${h}" ${s.notifyYellowHazards.includes(h) ? 'checked' : ''}>${HZ[h]}</label>`).join('')}</span></label>
-        <div class="inline">
-          <label>Schnee Orange ab (cm/24 h)<input id="s-so" type="number" step="0.1" value="${s.snowOrangeCm24h}" size="5"></label>
-          <label>Schnee Rot ab (cm/12 h)<input id="s-sr" type="number" step="0.1" value="${s.snowRedCm12h}" size="5"></label>
-          <label>Frostgrenze (°C)<input id="s-fr" type="number" step="0.1" value="${s.frostThresholdC}" size="5"></label>
-          <label>Wiederholsperre (h)<input id="s-cd" type="number" value="${s.cooldownHours}" size="4"></label>
-          <label>Beginn vorgezogen ab (h)<input id="s-eh" type="number" value="${s.earlierStartHours}" size="4"></label>
-          <label>Mehr Schnee ab (cm)<input id="s-si" type="number" step="0.1" value="${s.snowIncreaseCm}" size="4"></label>
-          <label>Kälter ab (K)<input id="s-td" type="number" step="0.1" value="${s.tempDropK}" size="4"></label>
-          <label>Tageszusammenfassung (Uhr, −1 = aus)<input id="s-ds" type="number" min="-1" max="23" value="${s.dailySummaryHour}" size="4"></label>
-        </div>
-        <div class="inline"><button class="btn primary" id="s-save">Schwellen speichern</button><button class="btn" id="t-send">Testnachricht senden</button></div>
-        <div id="s-msg" class="msg"></div>
+      <div class="c5"><div class="sec-head"><h2>Auswertung</h2><span class="mute">beschreibend</span></div>
+        ${Object.keys(st).length ? `<div class="scroll"><table><thead><tr><th>Gefahr</th><th class="n">Rückm.</th><th class="n">Treffer</th><th class="n">Fehlalarm</th><th class="n">Nicht erkannt</th></tr></thead><tbody>${Object.entries(st).map(([h, x]) => `<tr><td>${esc(HZ[h] || h)}</td><td class="n">${x.total}</td><td class="n">${x.hitRate === null ? '–' : `${x.hitRate} %`}</td><td class="n">${x.falseAlarmRate === null ? '–' : `${x.falseAlarmRate} %`}</td><td class="n">${x.missed}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Noch keine Rückmeldungen.</p>'}
+        <p class="note">Rückmeldungen werden nur gespeichert und ausgewertet. Warnschwellen ändern sich dadurch <b>nicht</b> – Anpassungen erfolgen bewusst unter „Einstellungen“.</p>
+        ${canAdmin ? '<button class="btn small" id="csv" type="button">Rückmeldungen als CSV</button>' : ''}</div>
+    </div></div>
+    <div class="sec"><div class="grid">
+      <div class="c6"><div class="sec-head"><h2>Lageberichte</h2></div>
+        ${rp.reports.length ? `<div class="row-list">${rp.reports.map((r) => `<details class="row-item"><summary>${badge(r.level)}<span>${esc(r.kind === 'evening' ? 'Abendbericht' : r.kind === 'morning' ? 'Morgenbericht' : 'Bericht')} · ${esc(fDmHm(r.created_at))}</span><span class="dim s end">${esc(NSTAT[r.status] || r.status || '')}</span></summary><pre class="msg-text">${esc(htmlToText(r.text))}</pre></details>`).join('')}</div>` : '<p class="empty">Noch keine Berichte erstellt.</p>'}</div>
+      <div class="c6"><div class="sec-head"><h2>Benachrichtigungen</h2></div>
+        ${S.hist.notifications.length ? `<div class="row-list">${S.hist.notifications.slice(0, 12).map((x) => `<details class="row-item"><summary>${badge(x.level)}<span>${esc(fDmHm(x.created_at))} · ${esc(htmlToText(x.text).split('\n')[0].slice(0, 64))}</span><span class="dim s end">${esc(NSTAT[x.status] || x.status)}</span></summary><pre class="msg-text">${esc(htmlToText(x.text))}</pre>${x.error ? `<p class="msg err">${esc(x.error)}</p>` : ''}</details>`).join('')}</div>` : '<p class="empty">Noch keine Benachrichtigungen.</p>'}</div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Amtliche Warnungen</h2><span class="mute">${esc(S.det?.location?.name || '')} · letzte 30</span></div>
+      ${(S.det?.warningHistory || []).length ? `<div class="scroll"><table class="stack"><thead><tr><th>Ereignis</th><th>Gültig</th><th>Stufe</th><th>Erstmals</th><th>Beendet</th>${canAdmin ? '<th>Rückmeldung</th>' : ''}</tr></thead><tbody>${S.det.warningHistory.map((w) => `<tr><td data-l="Ereignis">${esc(w.event)}</td><td data-l="Gültig">${esc(fDmHm(w.onset))} – ${w.expires ? esc(fDmHm(w.expires)) : 'offen'}</td><td data-l="Stufe">${badge(w.level)}</td><td data-l="Erstmals">${esc(fDmHm(w.first_seen))}</td><td data-l="Beendet">${w.ended_at ? esc(fDmHm(w.ended_at)) : 'aktiv'}</td>${canAdmin ? `<td data-l="Rückmeldung">${fbForm('warning', w.id)}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="empty">Keine Warnungen erfasst.</p>'}</div>
+  </div>`;
+  $$('form.fb', el).forEach((f) => f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const [sel, off, note] = f.querySelectorAll('select, input');
+    try {
+      await api('/api/admin/feedback', { method: 'POST', body: JSON.stringify({ refType: f.dataset.type, refId: f.dataset.id, outcome: sel.value, offsetHours: off.value ? Number(off.value) : undefined, note: note.value || undefined }) });
+      f.innerHTML = `<span class="msg ok">Gespeichert: ${esc(OUTCOME[sel.value])}</span>`;
+    } catch (e) { f.querySelector('.msg')?.remove(); f.insertAdjacentHTML('beforeend', `<span class="msg err">${esc(e.message)}</span>`); }
+  }));
+  $('#missed', el)?.addEventListener('submit', async (ev) => {
+    ev.preventDefault(); const m = $('#m-msg', el);
+    try {
+      await api('/api/admin/feedback', { method: 'POST', body: JSON.stringify({ refType: 'free', outcome: 'missed', locationId: Number($('#m-loc', el).value), hazard: $('#m-hz', el).value, time: $('#m-time', el).value ? new Date($('#m-time', el).value).toISOString() : undefined, note: $('#m-note', el).value || undefined }) });
+      m.className = 'msg ok'; m.textContent = 'Gespeichert.';
+    } catch (e) { m.className = 'msg err'; m.textContent = e.message; }
+  });
+  $('#csv', el)?.addEventListener('click', async () => {
+    try { const b = await api('/api/admin/feedback.csv'); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = 'rueckmeldungen.csv'; x.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); } catch (e) { alert(e.message); }
+  });
+}
+function htmlToText(s) {
+  return String(s || '').replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+}
+
+// ------------------------------------------------------------------ Ansicht: Quellen
+const SRC = { warnings: 'DWD-Warnungen', observations: 'DWD-Stationsmessung', radar: 'DWD-Radar am Ort', models: 'Open-Meteo Modelle', mosmix: 'DWD MOSMIX', mosmix_kmz: 'MOSMIX direkt (KMZ)', metno: 'MET Norway', region_radar: 'Radarbild Region', regionRadar: 'Radarbild Region', map_warnings: 'Warngebiete Karte', mapWarnings: 'Warngebiete Karte', autobahn: 'Autobahn GmbH' };
+async function vQuellen() {
+  const el = $('#v-quellen');
+  el.innerHTML = `<div class="wrap">${pageHead('Datenquellen')}<p class="mute">Lade …</p></div>`;
+  let s;
+  try { s = await api('/api/sources'); } catch (e) { el.innerHTML = `<div class="wrap">${pageHead('Datenquellen')}<div class="alert page-alert">${warnIco}<div><b>Nicht abrufbar</b>${esc(e.message)}</div></div></div>`; return; }
+  if (S.view !== 'quellen') return;
+  const plan = s.plan; const locs = S.ov.locations.filter((l) => l.active);
+  const vClass = (v) => (String(v).startsWith('live') ? 'ok' : v === 'nicht verfügbar' ? 'no' : '');
+  const ver = (id) => { const v = s.verification[id] || 'noch nicht verifiziert'; return `<span class="verif ${vClass(v)}"><i></i>${esc(v)}</span>`; };
+  const perLoc = ['warnings', 'observations', 'radar', 'mosmix', 'mosmix_kmz', 'metno', 'models'].filter((x) => s.status.some((r) => r.source === x));
+  const cell = (src, l) => {
+    const r = s.status.find((x) => x.source === src && x.location_id === l.id);
+    if (!r) return '<span class="cell-dot never" title="noch kein Abruf"><span class="sr">noch kein Abruf</span></span>';
+    const t = `${r.last_success ? `zuletzt erfolgreich ${fDmHm(r.last_success)}` : 'nie erfolgreich'}${r.last_error ? ` – ${r.last_error}` : ''}`;
+    return `<span class="cell-dot ${r.stale ? 'stale' : ''}" title="${esc(t)}"><span class="sr">${r.stale ? 'veraltet' : 'aktuell'}</span></span>`;
+  };
+  const glob = s.status.filter((r) => r.location_id === 0);
+  const modeName = { off: 'Kostenloser Basisbetrieb', commercial: 'Erweiterung: Open-Meteo mit Schlüssel', noncommercial: 'Open-Meteo ohne Schlüssel – nur Test' }[plan.mode] || plan.mode;
+  const lc = s.lastCheck;
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Datenquellen', 'Betriebsart, Prüfstatus und Aktualität')}
+    <div class="sec tight"><div class="grid">
+      <div class="c7"><div class="sec-head"><h2>${esc(modeName)}</h2><span class="mute">Hauptprognose: ${esc(SRC[plan.primary] || plan.primary)}</span></div>
+        <div class="row-list">${plan.active.map((x) => `<div class="row-item"><div><b>${esc(x.name)}</b><div class="dim s">${esc(x.licence)}</div></div><span class="end">${ver(x.id)}</span></div>`).join('')}</div>
+        ${plan.limits.length ? `<h3 class="sub-h">Einschränkungen dieser Betriebsart</h3><ul class="limits">${plan.limits.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>
+      <div class="c5"><div class="sec-head"><h2>Letzte Produktivprüfung</h2></div>
+        ${lc ? `<p class="s mute">${esc(fDmHm(lc.checkedAt))}${lc.independence ? ` · ${esc(lc.independence)}` : ''}</p><div class="row-list">${Object.entries(lc.sources || {}).map(([k, v]) => `<div class="row-item"><span>${esc(v.name || SRC[k] || k)}</span><span class="end"><span class="verif ${vClass(v.status)}"><i></i>${esc(v.status)}</span></span></div>`).join('')}</div>` : '<p class="mute">Noch nicht durchgeführt. Auf dem Server ausführen: <code>npm run check-sources</code> – das Ergebnis erscheint hier.</p>'}
+        <p class="note">„live verifiziert“: im Betrieb erfolgreich abgerufen und verarbeitet · „nicht verfügbar“: bisher nur Fehler · „noch nicht verifiziert“: noch kein Abruf.</p></div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Aktualität je Einsatzgebiet</h2><span class="mute">● aktuell · ◌ veraltet · ┄ noch nie</span></div>
+      <div class="scroll"><table class="matrix"><thead><tr><th>Quelle</th><th>Prüfstatus</th>${locs.map((l) => `<th>${esc(l.name)}</th>`).join('')}</tr></thead><tbody>
+      ${perLoc.map((src) => `<tr><td>${esc(SRC[src] || src)}</td><td>${ver(src)}</td>${locs.map((l) => `<td>${cell(src, l)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+    <div class="sec"><div class="sec-head"><h2>Regionale Quellen und Nachrichten</h2></div>
+      <div class="scroll"><table class="stack"><thead><tr><th>Quelle</th><th>Zustand</th><th>Letzter Erfolg</th><th class="n">Fehler in Folge</th><th>Letzter Fehler</th></tr></thead><tbody>
+      ${glob.map((r) => `<tr><td data-l="Quelle">${esc(SRC[r.source] || s.feeds.find((f) => `news:${f.id}` === r.source)?.name || r.source)}</td><td data-l="Zustand">${r.stale ? '<span class="tag warn">veraltet</span>' : '<span class="tag">aktuell</span>'}</td><td data-l="Letzter Erfolg">${r.last_success ? esc(ago(r.last_success)) : 'nie'}</td><td class="n" data-l="Fehler in Folge">${r.consecutive_failures}</td><td class="s" data-l="Letzter Fehler">${esc(r.last_error || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Noch keine Abrufe.</td></tr>'}</tbody></table></div></div>
+    <div class="sec"><details class="more"><summary>Modellkatalog</summary><div class="scroll"><table class="stack"><thead><tr><th>Modell</th><th>Anbieter</th><th>Familie</th><th>Auflösung</th><th>Reichweite</th></tr></thead><tbody>${Object.entries(s.models).map(([id, m]) => `<tr><td data-l="Modell">${esc(m.label)} <span class="dim">${esc(id)}</span></td><td data-l="Anbieter">${esc(m.provider)}</td><td data-l="Familie">${esc(s.families[m.family] || m.family)}</td><td data-l="Auflösung">${esc(m.res)}</td><td data-l="Reichweite">${esc(m.range)}</td></tr>`).join('')}</tbody></table></div></details>
+      <p class="note">Quellen: Deutscher Wetterdienst (DWD Open Data, CC BY 4.0) – Warnungen, Messungen, Radar, MOSMIX; Bright Sky (brightsky.dev); MET Norway (CC BY 4.0); Open-Meteo.com (CC BY 4.0, gewerblich nur mit Schlüssel); Autobahn GmbH des Bundes; OpenStreetMap Nominatim (ODbL) für die Ortssuche; Nachrichten nur als Überschrift mit Link zur Originalquelle.</p></div>
+  </div>`;
+}
+
+// ------------------------------------------------------------------ Ansicht: Einstellungen
+function vSettings() {
+  const el = $('#v-einstellungen'); const o = S.ov; const s = o.settings;
+  const lvOpt = (sel, from = 0) => LEVELS.slice(from).map((l) => `<option value="${l}"${l === sel ? ' selected' : ''}>${LV[l].name}</option>`).join('');
+  const hh = (v) => Array.from({ length: 24 }, (_, i) => `<option value="${i}"${i === v ? ' selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('');
+  const numF = (id, label, v, step = 1) => `<label class="f">${label}<input id="${id}" type="number" step="${step}" value="${esc(v)}" inputmode="decimal"></label>`;
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Einstellungen', 'Änderungen erfordern das Admin-Token')}
+    <div class="sec tight"><div class="grid">
+      <div class="c6"><div class="sec-head"><h2>Zugang</h2></div>
+        ${o.adminEnabled ? '' : `<div class="alert page-alert">${warnIco}<div><b>Verwaltung gesperrt</b>Auf dem Server ist kein ADMIN_TOKEN (mindestens 16 Zeichen) gesetzt.</div></div>`}
+        <div class="form"><label class="f">Admin-Token (nur in diesem Browser gespeichert)<input type="password" id="tok" value="${esc(adminToken())}" autocomplete="off"></label>
+        <div><button class="btn" id="tok-save" type="button">Speichern</button> <span class="msg" id="tok-msg"></span></div></div></div>
+      <div class="c6"><div class="sec-head"><h2>Zustellung</h2></div>
+        <dl class="kv"><dt>Telegram</dt><dd>${o.channels.telegram ? 'eingerichtet' : '<b>nicht eingerichtet</b>'}</dd><dt>ntfy</dt><dd>${o.channels.ntfy ? 'eingerichtet' : 'nicht eingerichtet'}</dd><dt>KI-Auswertung Meldungen</dt><dd>${o.ai ? 'aktiv' : 'aus'}</dd></dl>
+        <p class="note">Empfänger und Zugangsdaten liegen ausschließlich serverseitig in Umgebungsvariablen. Damit nächtliche Warnungen ankommen, den Telegram-Chat im „Nicht stören“-Modus des Telefons als Ausnahme zulassen.</p>
+        <div><button class="btn" id="t-send" type="button">Testnachricht senden</button> <span class="msg" id="t-msg"></span></div></div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Einsatzgebiete</h2><span class="mute">per Name, Postleitzahl oder Koordinaten</span></div>
+      <div class="row-list">${o.locations.map((l) => `<div class="row-item">${l.active ? glyph(l.level || 'none') : '<span class="glyph"></span>'}<div><b>${esc(l.name)}</b>${l.active ? '' : ' <span class="tag">inaktiv</span>'}<div class="dim s">${esc(l.postcode || '')} ${n1(l.lat, 4)}, ${n1(l.lon, 4)}</div></div>
+        <span class="end btns"><button class="btn small" data-act="${l.id}" data-on="${l.active ? 0 : 1}" type="button">${l.active ? 'Deaktivieren' : 'Aktivieren'}</button><button class="btn small ghost" data-del="${l.id}" type="button">Löschen</button></span></div>`).join('')}</div>
+      <div class="form add-loc"><div class="fields"><label class="f grow">Suche<input id="q" placeholder="z. B. Cremlingen, 38162 oder 52.21, 10.66"></label><button class="btn" id="q-go" type="button">Suchen</button></div>
+        <div id="q-res" class="fields"></div>
+        <div class="fields"><label class="f grow">Name<input id="nl-name"></label><label class="f">Breite<input id="nl-lat" inputmode="decimal"></label><label class="f">Länge<input id="nl-lon" inputmode="decimal"></label><button class="btn primary" id="nl-add" type="button">Hinzufügen</button></div>
+        <span class="msg" id="loc-msg"></span></div></div>
+    <div class="sec"><div class="grid">
+      <div class="c6"><div class="sec-head"><h2>Benachrichtigung</h2></div><div class="form">
+        <div class="fields"><label class="f">Melden ab<select id="s-min">${lvOpt(s.notifyMinLevel, 1)}</select></label></div>
+        <fieldset><legend>Bei Gelb trotzdem melden für</legend><div class="fields">${['snow', 'freezing_rain', 'freezing_wet', 'hoarfrost', 'refreeze', 'ground_frost'].map((h) => `<label class="check"><input type="checkbox" class="s-y" value="${h}"${s.notifyYellowHazards.includes(h) ? ' checked' : ''}>${HZ[h]}</label>`).join('')}</div></fieldset>
+        <fieldset><legend>Nachtruhe</legend><label class="check"><input type="checkbox" id="s-q"${s.quietHours.enabled ? ' checked' : ''}>Nachtruhe aktivieren</label>
+          <div class="fields"><label class="f">von<select id="s-qs">${hh(s.quietHours.start)}</select></label><label class="f">bis<select id="s-qe">${hh(s.quietHours.end)}</select></label><label class="f">nachts sofort ab<select id="s-night">${lvOpt(s.nightMinLevel, 2)}</select></label></div>
+          <p class="note">Standard: aus. Auch bei aktiver Nachtruhe werden Orange und Rot sowie Verschiebungen des möglichen Einsatzzeitpunkts sofort zugestellt; übrige Meldungen folgen gesammelt am Morgen.</p></fieldset>
+      </div></div>
+      <div class="c6"><div class="sec-head"><h2>Lageberichte</h2></div><div class="form">
+        <div class="fields"><label class="check"><input type="checkbox" id="r-ev"${s.eveningReport.enabled ? ' checked' : ''}>Abendbericht</label><label class="f">Uhrzeit<input type="time" id="r-evt" value="${esc(s.eveningReport.time)}"></label></div>
+        <div class="fields"><label class="check"><input type="checkbox" id="r-mo"${s.morningReport.enabled ? ' checked' : ''}>Morgenbericht</label><label class="f">Uhrzeit<input type="time" id="r-mot" value="${esc(s.morningReport.time)}"></label></div>
+        <p class="note">Abend: Ausblick auf die Nacht (ca. 16 h). Morgen: Ausblick auf den Tag (ca. 12 h). Inhalt: Wetterlage, Gefahren, Beginn, Unsicherheit, Meldungen, mögliche Vorbereitung.</p>
+        <div class="fields"><button class="btn small" id="r-prev" type="button">Vorschau erzeugen</button><button class="btn small" id="r-send" type="button">Jetzt senden</button></div>
+        <pre class="msg-text" id="r-out" hidden></pre></div></div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Warnschwellen</h2><span class="mute">gelten ab der nächsten Bewertung</span></div><div class="form">
+      <div class="fields">
+        ${numF('s-so', 'Schnee Orange ab cm/24 h', s.snowOrangeCm24h, 0.1)}${numF('s-sr', 'Schnee Rot ab cm/12 h', s.snowRedCm12h, 0.1)}${numF('s-fr', 'Frostkritisch ab °C', s.frostThresholdC, 0.1)}
+        ${numF('s-cd', 'Wiederholsperre h', s.cooldownHours)}${numF('s-eh', 'Früherer Beginn ab h', s.earlierStartHours)}${numF('s-si', 'Mehr Schnee ab cm', s.snowIncreaseCm, 0.1)}${numF('s-td', 'Kälter ab K', s.tempDropK, 0.1)}
       </div>
-    </div>`;
-  const msg = (id, text, err) => { const m = $(id); m.textContent = text; m.className = `msg${err ? ' err' : ''}`; };
-  $('#tok-save').onclick = () => { localStorage.setItem('wd-admin-token', $('#tok').value.trim()); msg('#tok-msg', 'Gespeichert.'); };
-  $('#q-go').onclick = async () => {
+      <div><button class="btn primary" id="s-save" type="button">Einstellungen speichern</button> <span class="msg" id="s-msg"></span></div>
+    </div></div>
+  </div>`;
+  const msg = (id, text, kind) => { const m = $(id, el); m.textContent = text; m.className = `msg ${kind || ''}`; };
+  $('#tok-save', el).onclick = () => { try { localStorage.setItem('wd-admin-token', $('#tok', el).value.trim()); msg('#tok-msg', 'Gespeichert.', 'ok'); } catch { msg('#tok-msg', 'Speichern nicht möglich.', 'err'); } };
+  $('#t-send', el).onclick = async () => { try { const r = await api('/api/admin/test-notification', { method: 'POST' }); msg('#t-msg', r.status === 'sent' ? 'Testnachricht gesendet.' : `Status: ${r.status}`, r.status === 'sent' ? 'ok' : 'err'); } catch (e) { msg('#t-msg', e.message, 'err'); } };
+  $('#q-go', el).onclick = async () => {
     try {
-      const r = await api(`/api/admin/geocode?q=${encodeURIComponent($('#q').value)}`);
-      $('#q-res').innerHTML = r.results.map((x, i) => `<button class="btn small" data-g="${i}">${esc(x.name)} <span class="muted">${esc(x.admin)} ${esc(x.postcode || '')}</span></button>`).join(' ') || '<span class="muted">Nichts gefunden.</span>';
-      $('#q-res').querySelectorAll('[data-g]').forEach((b) => b.onclick = () => { const g = r.results[b.dataset.g]; $('#nl-name').value = g.name; $('#nl-lat').value = g.lat; $('#nl-lon').value = g.lon; });
-    } catch (e) { msg('#loc-msg', e.message, true); }
+      const r = await api(`/api/admin/geocode?q=${encodeURIComponent($('#q', el).value)}`);
+      $('#q-res', el).innerHTML = r.results.map((x, i) => `<button class="btn small" data-g="${i}" type="button">${esc(x.name)} <span class="dim">${esc(x.admin || '')} ${esc(x.postcode || '')}</span></button>`).join('') || '<span class="mute">Nichts gefunden.</span>';
+      $$('[data-g]', el).forEach((b) => { b.onclick = () => { const g = r.results[b.dataset.g]; $('#nl-name', el).value = g.name; $('#nl-lat', el).value = g.lat; $('#nl-lon', el).value = g.lon; }; });
+    } catch (e) { msg('#loc-msg', e.message, 'err'); }
   };
-  $('#nl-add').onclick = async () => {
-    try { await api('/api/admin/locations', { method: 'POST', body: JSON.stringify({ name: $('#nl-name').value, lat: Number($('#nl-lat').value.replace(',', '.')), lon: Number($('#nl-lon').value.replace(',', '.')) }) }); msg('#loc-msg', 'Ort angelegt – Daten werden abgerufen.'); await load(); } catch (e) { msg('#loc-msg', e.message, true); }
-  };
-  el.querySelectorAll('[data-act]').forEach((b) => b.onclick = async () => { try { await api(`/api/admin/locations/${b.dataset.act}`, { method: 'PATCH', body: JSON.stringify({ active: b.dataset.on === '1' }) }); await load(); } catch (e) { msg('#loc-msg', e.message, true); } });
-  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('Ort wirklich löschen?')) return; try { await api(`/api/admin/locations/${b.dataset.del}`, { method: 'DELETE' }); await load(); } catch (e) { msg('#loc-msg', e.message, true); } });
-  $('#s-save').onclick = async () => {
-    const v = (id) => Number($(id).value);
+  $('#nl-add', el).onclick = async () => {
     try {
-      await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({
-        notifyMinLevel: $('#s-min').value, nightMinLevel: $('#s-night').value,
-        quietHours: { enabled: $('#s-q').value === '1', start: v('#s-qs'), end: v('#s-qe') },
-        notifyYellowHazards: [...el.querySelectorAll('.s-y:checked')].map((c) => c.value),
-        snowOrangeCm24h: v('#s-so'), snowRedCm12h: v('#s-sr'), frostThresholdC: v('#s-fr'), cooldownHours: v('#s-cd'),
-        earlierStartHours: v('#s-eh'), snowIncreaseCm: v('#s-si'), tempDropK: v('#s-td'), dailySummaryHour: v('#s-ds'),
-      }) });
-      msg('#s-msg', 'Gespeichert – gilt ab der nächsten Bewertung.'); await load();
-    } catch (e) { msg('#s-msg', e.message, true); }
+      await api('/api/admin/locations', { method: 'POST', body: JSON.stringify({ name: $('#nl-name', el).value, lat: Number($('#nl-lat', el).value.replace(',', '.')), lon: Number($('#nl-lon', el).value.replace(',', '.')) }) });
+      await load(); msg('#loc-msg', 'Angelegt – Daten werden abgerufen.', 'ok');
+    } catch (e) { msg('#loc-msg', e.message, 'err'); }
   };
-  $('#t-send').onclick = async () => { try { const r = await api('/api/admin/test-notification', { method: 'POST' }); msg('#s-msg', r.status === 'sent' ? 'Testnachricht gesendet.' : `Status: ${r.status}`, r.status !== 'sent'); } catch (e) { msg('#s-msg', e.message, true); } };
+  $$('[data-act]', el).forEach((b) => { b.onclick = async () => { try { await api(`/api/admin/locations/${b.dataset.act}`, { method: 'PATCH', body: JSON.stringify({ active: b.dataset.on === '1' }) }); await load(); } catch (e) { msg('#loc-msg', e.message, 'err'); } }; });
+  $$('[data-del]', el).forEach((b) => { b.onclick = async () => { if (!confirm('Einsatzgebiet wirklich löschen?')) return; try { await api(`/api/admin/locations/${b.dataset.del}`, { method: 'DELETE' }); await load(); } catch (e) { msg('#loc-msg', e.message, 'err'); } }; });
+  const body = () => {
+    const v = (id) => Number($(id, el).value);
+    return {
+      notifyMinLevel: $('#s-min', el).value, nightMinLevel: $('#s-night', el).value,
+      quietHours: { enabled: $('#s-q', el).checked, start: v('#s-qs'), end: v('#s-qe') },
+      notifyYellowHazards: $$('.s-y:checked', el).map((c) => c.value),
+      eveningReport: { enabled: $('#r-ev', el).checked, time: $('#r-evt', el).value || '17:00' },
+      morningReport: { enabled: $('#r-mo', el).checked, time: $('#r-mot', el).value || '04:00' },
+      snowOrangeCm24h: v('#s-so'), snowRedCm12h: v('#s-sr'), frostThresholdC: v('#s-fr'), cooldownHours: v('#s-cd'),
+      earlierStartHours: v('#s-eh'), snowIncreaseCm: v('#s-si'), tempDropK: v('#s-td'),
+    };
+  };
+  $('#s-save', el).onclick = async () => { try { S.ov.settings = await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify(body()) }); msg('#s-msg', 'Gespeichert.', 'ok'); } catch (e) { msg('#s-msg', e.message, 'err'); } };
+  const report = async (send) => {
+    const out = $('#r-out', el); out.hidden = false; out.textContent = 'Erzeuge …';
+    const kind = new Date().getHours() < 12 ? 'morning' : 'evening';
+    try { const r = await api(`/api/admin/report/${kind}`, { method: 'POST', body: JSON.stringify({ send }) }); out.textContent = htmlToText(r.text); } catch (e) { out.textContent = e.message; }
+  };
+  $('#r-prev', el).onclick = () => report(false);
+  $('#r-send', el).onclick = () => report(true);
 }
 
 // ------------------------------------------------------------------ Start
-document.querySelectorAll('.tabs a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); history.replaceState(null, '', `#${a.dataset.tab}`); setTab(a.dataset.tab); }));
-const initial = (location.hash.match(/^#(lage|prognose|nachrichten|verlauf|quellen|einstellungen)/) || [])[1] || 'lage';
-setTab(initial);
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('wd-theme', t); } catch { /* ignorieren */ }
+  const m = $('meta[name=theme-color]'); if (m) m.content = t === 'light' ? '#eef2f7' : '#08111f';
+  render();
+}
+$('#theme').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
+$('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' || e.target.id === 'sheet-close') { $('#sheet').hidden = true; if (location.hash === '#mehr') history.replaceState(null, '', `#${S.view}`); } });
+window.addEventListener('hashchange', route);
+route();
 load();
-window.addEventListener('hashchange', () => {
-  const t = (location.hash.match(/^#(lage|prognose|nachrichten|verlauf|quellen|einstellungen)/) || [])[1];
-  if (t && t !== state.tab) setTab(t);
-  if (/loc-\d+/.test(location.hash)) { setTab('lage'); load(); }
-});
-setInterval(load, 60_000);
-let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (state.tab === 'lage') render(); }, 200); });
+setInterval(() => { if (!document.hidden) load({ quiet: true }); }, 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - S.loadedAt > 60e3) load({ quiet: true }); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

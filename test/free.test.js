@@ -16,6 +16,10 @@ const now = Date.now();
 const h0 = Math.floor(now / 3600e3) * 3600e3;
 const times = Array.from({ length: 72 }, (_, i) => new Date(h0 + (i + 1) * 3600e3).toISOString());
 let metDown = false;
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const DB_FILE = join(mkdtempSync(join(tmpdir(), 'wd-')), 'test.db');
 
 // Szenario: ab +6 h gefrierender Regen laut MOSMIX (wwF 70 %, 0,6 mm/h bei −0,5 °C), MET Norway sieht nur Regen bei +1 °C
 const ice = (i) => i >= 5 && i < 10;
@@ -46,7 +50,7 @@ before(() => {
 test('Kostenloser Betrieb: MOSMIX-KMZ + MET Norway, Eisregen erkannt, Sicherheit ehrlich niedrig', async () => {
   const db = await import('../src/db.js');
   const monitor = await import('../src/monitor.js');
-  db.openDb(':memory:');
+  db.openDb(DB_FILE);
   for (const l of db.listLocations()) if (l.id !== 1) db.updateLocation(l.id, { active: false });
   assert.equal(monitor.sourcePlan().mode, 'off');
   assert.equal(monitor.sourcePlan().primary, 'mosmix');
@@ -81,4 +85,18 @@ test('Kostenloser Betrieb: Open-Meteo gilt nie als ausgefallen, Ausfall von MET 
   db.getDb().prepare("UPDATE source_status SET last_success = ? WHERE source = 'mosmix'").run(new Date(now - 6 * 3600e3).toISOString());
   await monitor.jobHealth();
   assert.match(sent.at(-1).text, /Ausfall: DWD MOSMIX/);
+});
+
+test('Neustart: Zustand bleibt erhalten, keine Doppelmeldungen nach Neustart', async () => {
+  const db = await import('../src/db.js');
+  const monitor = await import('../src/monitor.js');
+  metDown = false;
+  const levelBefore = db.latestAssessment(1).level;
+  const n = sent.length;
+  db.getDb().close();
+  db.openDb(DB_FILE); // Neustart: Datenbank neu öffnen (Datei bleibt)
+  assert.equal(db.latestAssessment(1).level, levelBefore, 'letzte Bewertung nach Neustart vorhanden');
+  await monitor.jobWarnings(); await monitor.jobObservations(); await monitor.jobMetNorway(); await monitor.jobMosmix();
+  const relevant = sent.slice(n).filter((m) => !/Wiederhergestellt/.test(m.text));
+  assert.equal(relevant.length, 0, `keine erneute Gefahrenmeldung nach Neustart (${relevant.map((m) => m.text.slice(0, 60)).join(' | ')})`);
 });
