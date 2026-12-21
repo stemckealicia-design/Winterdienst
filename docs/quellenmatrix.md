@@ -85,3 +85,15 @@ Weitere Feeds (z. B. kommunale Pressemitteilungen) lassen sich über die Einstel
    - Ensemble-API (kostenpflichtiger Plan).
    - SWSMOS-Fahrbahntemperatur (Pfad muss erst live verifiziert werden).
    - Scraping jeglicher Art.
+
+## Nachtrag: kostenloser Basisbetrieb
+
+| Quelle | Lizenz | Familie | Rolle |
+|---|---|---|---|
+| DWD MOSMIX_L (KMZ direkt vom DWD) | DWD Open Data, gewerblich frei | MOSMIX (statistisch aus ICON + IFS) | Hauptprognose ohne Open-Meteo-Schlüssel; liefert T5cm, TG, wwF, RRS1c |
+| MET Norway Locationforecast 2.0 | CC BY 4.0, gewerblich frei, User-Agent mit Kontakt Pflicht | ECMWF (in Deutschland IFS-basiert) | Zweitprognose, **nicht unabhängig** von MOSMIX |
+| Bright Sky Radar (Region, `format=plain`) | DWD Open Data | Messung/Nowcast | Kartenradar und Zugrichtung |
+| DWD-WFS `Warnungen_Landkreise` | DWD Open Data | amtlich | Warngebiete auf der Karte (Layer live zu prüfen) |
+| OpenStreetMap Nominatim | ODbL, max. 1 Anfrage/s | – | Ortssuche ohne Open-Meteo |
+
+Weil MOSMIX und MET Norway auf denselben Globalmodellen beruhen, zählt die Engine im Basisbetrieb höchstens eine unabhängige Familie. Die Prognosesicherheit wird dann als „niedrig“ und die Datenbasis als „stark eingeschränkt“ angezeigt; die Warnstufe wird dadurch nicht abgesenkt (keine falsche Entwarnung). Straßenwetter: siehe [`strassenwetter.md`](strassenwetter.md).

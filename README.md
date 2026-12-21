@@ -16,13 +16,15 @@ Schlanke, selbst gehostete Webanwendung für einen gewerblichen Winterdienst (Sc
 
 | Bereich | Umsetzung |
 |---|---|
-| Wettermodelle | Fünf **unabhängige Modellfamilien** über Open-Meteo: DWD ICON-D2/EU, ECMWF IFS (+ KNMI-HARMONIE), NOAA GFS, Météo-France AROME/ARPEGE, UK Met Office. Dazu DWD MOSMIX als Zusatzhinweis |
+| Wettermodelle | **Kostenloser Basisbetrieb (Standard):** DWD MOSMIX_L direkt vom DWD (inkl. 5-cm-Temperatur, gefrierender Regen, Schneewasseräquivalent) und MET Norway. Beide beruhen auf ICON/ECMWF und zählen zusammen als **eine** unabhängige Quelle – die Prognosesicherheit wird deshalb höchstens als „niedrig“ ausgewiesen. **Optionale Erweiterung** mit Open-Meteo-Schlüssel: fünf unabhängige Modellfamilien (DWD ICON, ECMWF, NOAA GFS, Météo-France, UK Met Office) |
 | Messdaten | Nächstgelegene DWD-Station (10 min) und DWD-Radar mit 2-Stunden-Nowcast (5 min) |
 | Amtliche Warnungen | DWD-GeoServer-WFS auf Gemeindeebene (alle 5 min). Bright Sky (DWD-CAP) springt automatisch ein, wenn das WFS ausfällt |
 | Risikoengine | Regelbasiert und nachvollziehbar. Erkennt Schneefall, Eisregen, überfrierende Nässe, Reifglätte, Bodenfrost, Wiedergefrieren, Temperatursturz und Nulldurchgänge. Jede Stufe ist begründet und nennt Modellübereinstimmung und Sicherheit |
 | Änderungserkennung | Jede Bewertung wird gespeichert und mit der vorherigen verglichen. Erkannt werden: neu, Verschärfung, früherer Beginn, mehr Schnee, kälter, Wechsel Regen → Schnee/Eisregen, kurzfristiger Niederschlag, neue oder aufgehobene amtliche Warnungen, Entwarnung |
-| Benachrichtigung | Telegram, optional zusätzlich ntfy. Schwellen sind einstellbar. Es gibt eine Nachtruhe mit Ausnahme für Rot, Duplikatschutz, Bündelung und Ausfallmeldungen |
-| Dashboard | Mobil-optimierte PWA ohne externe Ressourcen. Enthält: Lage, Gefahrenbeginn, 48-h-Diagramm mit Tabelle, 7-Tage-Ausblick, Modellmatrix, Änderungen, Warnungen, Nachrichten, Verlauf, Quellenstatus, Einstellungen |
+| Benachrichtigung | Telegram, optional zusätzlich ntfy. Schwellen einstellbar, Duplikatschutz, Bündelung, Ausfallmeldungen. Nachtruhe individuell einstellbar und **standardmäßig aus**; Orange, Rot und Verschiebungen des Einsatzzeitpunkts gehen immer sofort raus |
+| Lageberichte | Täglicher Abendbericht (Standard 17:00) und optionaler Morgenbericht (04:00), Zeiten einstellbar: Wetter, Gefahren, Beginn, Unsicherheit, Meldungen, mögliche Vorbereitung |
+| Prognosequalität | Rückmeldung zu vergangenen Warnungen (eingetreten, nicht eingetreten, früher, später, nicht erkannt), Auswertung und CSV-Export. Schwellen werden dadurch **nicht** automatisch verändert |
+| Dashboard | PWA ohne externe Ressourcen, dunkel und hell, eigene Mobilansicht. Lage mit atmosphärischem Himmel und den fünf Fragen (Handlungsbedarf, ab wann, wo, warum, was hat sich verändert), 24/48-h-Zeitleiste (Temperatur, Boden, Frostgrenze, Niederschlag, Gefahrenfenster, Sonnenauf- und -untergang), Karte mit Radar, Zugrichtung und Warngebieten, Modellvergleich, Lagebild, Verlauf, Quellenprüfung, Einstellungen |
 | Nachrichten | Google-News-Suchen (NDR, Braunschweiger Zeitung, regionalHeute, Region), HAZ, WAZ, Polizei-Presseportal und Autobahn-API. Duplikate werden zusammengefasst, Artikel zur selben DWD-Warnung gebündelt, jede Meldung zeitlich eingeordnet (angekündigt, aktuell, vergangen). Optional fasst Claude die Meldungen zusammen |
 
 Die Quellenrecherche mit Matrix und Begründung steht in [`docs/quellenmatrix.md`](docs/quellenmatrix.md).
@@ -89,9 +91,9 @@ Die Regeln werden stündlich je Modellfamilie geprüft.
 - Neue amtliche DWD-Winterwarnung, Aufhebung einer Warnung, kurzfristige Glättegefahr per Radar, gemessene Gefahr.
 - Entwarnung einer Gefahr, die mindestens Orange war.
 - Ausfall und Wiederherstellung der Überwachung.
-- **Nachtruhe 22–6 Uhr:** Es gehen nur Rot, neue amtliche Warnungen ab Orange und Ausfälle durch. Alles andere kommt morgens gebündelt.
+- **Nachtruhe:** standardmäßig aus. Wird sie aktiviert (Zeiten frei wählbar), gehen nachts trotzdem sofort raus: Orange und Rot, Verschiebungen des möglichen Einsatzzeitpunkts, neue amtliche Warnungen ab Orange und Ausfälle. Alles andere kommt morgens gebündelt.
 - **Duplikatschutz:** Die gleiche Meldung kommt frühestens nach 6 h erneut, es sei denn, die Stufe steigt. Mehrere Änderungen eines Orts werden zu einer Nachricht zusammengefasst.
-- Optional gibt es täglich um 16 Uhr eine Lageübersicht.
+- Lagebericht täglich um 17:00 Uhr, optional zusätzlich um 04:00 Uhr.
 
 Jede Nachricht enthält:
 - Region und Art der Gefahr
@@ -104,6 +106,8 @@ Jede Nachricht enthält:
 ---
 
 ## Einrichtung
+
+Ausführliche Anleitung mit Hosting-Empfehlung, Telegram und Ausfallüberwachung: [`docs/deployment.md`](docs/deployment.md). Kurzfassung:
 
 ### 1. Telegram-Bot anlegen (5 Minuten)
 1. In Telegram **@BotFather** öffnen → `/newbot` → Namen vergeben. Den **Token** notieren.
@@ -131,7 +135,8 @@ npm ci --omit=dev && npm start
 | `ADMIN_TOKEN` | ≥ 16 Zeichen, schützt Verwaltung und Einstellungen (`openssl rand -hex 24`) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS` | Benachrichtigung |
 | `DASHBOARD_PASSWORD` | **empfohlen**: HTTP-Basic-Auth für das ganze Dashboard |
-| `OPEN_METEO_API_KEY` | **für gewerbliche Nutzung erforderlich** (Open-Meteo-Lizenz) |
+| `HTTP_USER_AGENT` | empfohlen: Kennung mit Kontakt für MET Norway |
+| `OPEN_METEO_API_KEY` | optional: Multi-Modell-Vergleich (gewerblich nur mit Abo zulässig) |
 | `HEALTHCHECK_PING_URL` | externer Totmann-Schalter, siehe unten |
 
 ### 4. Totmann-Schalter (Ausfall des ganzen Servers)
@@ -143,7 +148,7 @@ Die App pingt alle 5 Minuten. Liefert keine kritische Quelle mehr Daten, sendet 
 
 ### 5. Orte verwalten
 - Im Dashboard unter **Einstellungen** einmalig das Admin-Token eingeben. Es wird nur lokal im Browser gespeichert.
-- Orte lassen sich per Name, PLZ (Geokodierung über Open-Meteo/GeoNames) oder Koordinaten hinzufügen.
+- Orte lassen sich per Name, PLZ (Geokodierung über OpenStreetMap Nominatim, mit Schlüssel über Open-Meteo) oder Koordinaten hinzufügen.
 - Vorbelegt sind:
   - aktiv: Braunschweig, Wolfenbüttel, Salzgitter
   - vorbereitet, aber deaktiviert: Wolfsburg, Peine, Gifhorn, Hannover, Goslar (Harz)
@@ -155,13 +160,13 @@ Die App pingt alle 5 Minuten. Liefert keine kritische Quelle mehr Daten, sendet 
 
 | Posten | Anbieter (Beispiel) | Kosten |
 |---|---|---|
-| Server | Hetzner Cloud (kleinste Instanz, 2 vCPU/4 GB) oder vorhandener Raspberry Pi bzw. NAS mit Docker | ca. 4–6 €/Monat (Pi: Strom ca. 1 €/Monat) |
+| Server | Hetzner Cloud CX23 (Empfehlung) oder vorhandener Raspberry Pi bzw. NAS mit Docker | ca. 6 €/Monat (Pi: Strom ca. 1 €/Monat) |
 | Domain + HTTPS | beliebiger Registrar; Zertifikat automatisch über Caddy/Let's Encrypt | ca. 1 €/Monat (optional) |
-| Wettermodelle | Open-Meteo API-Abo „Standard“ (gewerblich Pflicht). Bedarf: ca. 4 500 Abrufe/Monat bei 3 Orten, weit unter 1 Mio. | laut Drittquelle ca. 29 €/Monat – **vor Abschluss auf open-meteo.com prüfen** |
-| DWD-Daten über Bright Sky, DWD-WFS | DWD Open Data | 0 € |
-| Telegram / ntfy.sh / healthchecks.io | – | 0 € |
-| KI-Nachrichtenauswertung (optional) | Anthropic Claude API, ein gebündelter Aufruf nur bei neuen relevanten Meldungen | mit Claude Opus 5.5 grob 0,02–0,05 € je Aufruf, im Winter etwa 3–10 €/Monat. Mit `ANTHROPIC_MODEL=claude-haiku-5-5` deutlich günstiger |
-| **Summe** | | **ca. 35 €/Monat** (gewerblich, ohne KI); nicht-kommerzieller Testbetrieb ca. 5 € |
+| DWD (WFS, MOSMIX, Bright Sky), MET Norway | Open Data | 0 € |
+| Telegram, healthchecks.io, UptimeRobot | kostenlose Pläne | 0 € |
+| **Summe Basisbetrieb** | | **ca. 6–7 €/Monat** |
+| Optional: Open-Meteo-API-Abo | Multi-Modell-Vergleich | laut Anbieter ab ca. 29 €/Monat – vor Abschluss prüfen |
+| Optional: KI-Auswertung der Meldungen | Anthropic Claude API, ein gebündelter Aufruf nur bei neuen relevanten Meldungen | im Winter etwa 3–10 €/Monat |
 
 **Ressourcen:** ein Node-Prozess (ca. 80 MB RAM), SQLite-Datei mit wenigen MB. Die Datenbank bereinigt sich selbst und behält Snapshots 3 Tage, Bewertungen 30 Tage, Änderungen und Benachrichtigungen 180 Tage.
 
@@ -188,9 +193,10 @@ Die App pingt alle 5 Minuten. Liefert keine kritische Quelle mehr Daten, sendet 
 
 ```bash
 npm install
-npm test              # 38 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Parser, Ende-zu-Ende
-npm run demo          # Dashboard mit SIMULIERTEN Daten (deutliches DEMO-Banner), ohne Internet
-npm run check-sources # Live-Prüfung aller Quellen
+npm test              # 50 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
+npm run demo          # Dashboard mit SIMULIERTEN Daten (DEMO-Banner), ohne Internet
+DEMO_SCENARIO=ice npm run demo   # Szenarien: calm, snow, ice, night, outage; DEMO_FREE=1 = kostenloser Betrieb
+npm run check-sources # Live-Prüfung aller Quellen (siehe docs/produktivpruefung.md)
 ```
 
 **Hinweise zu den Tests:**
@@ -206,12 +212,13 @@ src/
   http.js            Abruf mit Timeout und Wiederholung (Backoff)
   monitor.js         Scheduler, Jobs, Neubewertung, Ausfallüberwachung
   server.js          HTTP-Server, API, Admin-Schutz, statische Dateien
-  sources/           openmeteo, brightsky, warnings (DWD-WFS), news, newsAi, models
+  sources/           openmeteo, brightsky, mosmixKmz, metno, warnings (DWD-WFS), regionRadar, geocode, news, newsAi, models
+  report.js          Lageberichte (Abend/Morgen)
   engine/risk.js     Risikoengine
   engine/changes.js  Änderungserkennung
   notify/            Kanäle (Telegram, ntfy) und Meldelogik
-public/              Dashboard (PWA)
-docs/                Quellenmatrix
+public/              Dashboard (PWA): app.js steuert; js/ sky, timeline, models, map, util
+docs/                Quellenmatrix, Deployment, Straßenwetter, Produktivprüfung
 test/                Tests
 ```
 
@@ -221,6 +228,6 @@ test/                Tests
 - Die Risikoengine verarbeitet jede Reihe mit `family`-Angabe automatisch.
 
 ### Nächste Ausbaustufen
-1. DWD **SWSMOS**-Fahrbahntemperaturprognosen (nach Live-Prüfung des Open-Data-Verzeichnisses).
+1. DWD **SWSMOS**-Fahrbahntemperatur und Fahrbahnzustand (Recherche: [`docs/strassenwetter.md`](docs/strassenwetter.md)).
 2. Ensemble-Wahrscheinlichkeiten (Open-Meteo Professional oder DWD ICON-EPS direkt).
-3. Abgleich der Bewertungen mit tatsächlichen Einsätzen zur Kalibrierung der Schwellen.
+3. Bewusste Kalibrierung der Schwellen anhand der gesammelten Rückmeldungen (nicht automatisch).
