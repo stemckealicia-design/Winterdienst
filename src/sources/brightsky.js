@@ -42,7 +42,8 @@ export async function fetchHourly(loc, hoursBack = 24, hoursAhead = 168) {
     };
     (s.observation_type === 'forecast' ? fc : obs).push(row);
   }
-  return { observations: obs, mosmix: fc, mosmixStation: (json.sources || []).find((s) => s.observation_type === 'forecast')?.station_name || null };
+  const fsrc = (json.sources || []).find((s) => s.observation_type === 'forecast');
+  return { observations: obs, mosmix: fc, mosmixStation: fsrc?.station_name || null, mosmixStationId: fsrc?.wmo_station_id || fsrc?.dwd_station_id || null };
 }
 
 // MOSMIX als Zeitreihe im gleichen Format wie Open-Meteo-Modelle (eingeschränkte Parameter).
@@ -62,6 +63,9 @@ export function mosmixAsSeries(mosmix) {
     soil0: times.map(() => null), fzl: times.map(() => null), wind: times.map(() => null), cloud: times.map(() => null),
     validUntil: times.at(-1) || null,
     derivedSnow: true,
+    // MOSMIX ist eine Statistik auf ICON + IFS → nicht unabhängig, wenn diese Familien verfügbar sind
+    dependsOn: ['dwd', 'ecmwf'],
+    note: 'Statistische DWD-Stationsprognose auf Basis von ICON und IFS',
   };
 }
 

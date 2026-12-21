@@ -27,3 +27,25 @@ export function simSeries(model, fn, { from = -24, to = 72 } = {}) {
 export const FAMILY_MODELS = ['icon_d2', 'ecmwf_ifs025', 'gfs_seamless', 'meteofrance_seamless'];
 export const loc = { id: 1, name: 'Braunschweig (Test)', lat: 52.27, lon: 10.52 };
 export const health = { warnings: { stale: false }, models: { stale: false } };
+
+// Minimales ZIP (ein Eintrag, deflate) – zum Nachbilden einer MOSMIX-KMZ in Tests
+import { deflateRawSync, crc32 } from 'node:zlib';
+export function makeZip(name, content) {
+  const data = Buffer.from(content, 'latin1'); const comp = deflateRawSync(data); const fn = Buffer.from(name);
+  const crc = crc32(data);
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(crc, 14); local.writeUInt32LE(comp.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(fn.length, 26);
+  const cd = Buffer.alloc(46); cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(8, 10);
+  cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(comp.length, 20); cd.writeUInt32LE(data.length, 24); cd.writeUInt16LE(fn.length, 28); cd.writeUInt32LE(0, 42);
+  const cdOff = local.length + fn.length + comp.length;
+  const eocd = Buffer.alloc(22); eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cd.length + fn.length, 12); eocd.writeUInt32LE(cdOff, 16);
+  return Buffer.concat([local, fn, comp, cd, fn, eocd]);
+}
+
+// MOSMIX-KML im DWD-Format (SIMULIERTE Werte). elements: { TTT: [...Kelvin], ... }
+export function mosmixKml(times, elements, station = { id: '10348', name: 'BRAUNSCHWEIG', lon: 10.45, lat: 52.3, alt: 81 }) {
+  const steps = times.map((t) => `<dwd:TimeStep>${t}</dwd:TimeStep>`).join('');
+  const fc = Object.entries(elements).map(([k, v]) => `<dwd:Forecast dwd:elementName="${k}"><dwd:value>${v.map((x) => (x == null ? '-' : x)).join(' ')}</dwd:value></dwd:Forecast>`).join('');
+  return `<?xml version="1.0" encoding="ISO-8859-1"?><kml:kml xmlns:dwd="https://opendata.dwd.de/weather/lib/pointforecast_dwd_extension_V1_0.xsd" xmlns:kml="http://www.opengis.net/kml/2.2"><kml:Document><kml:ExtendedData><dwd:ProductDefinition><dwd:IssueTime>${times[0]}</dwd:IssueTime><dwd:ForecastTimeSteps>${steps}</dwd:ForecastTimeSteps></dwd:ProductDefinition></kml:ExtendedData><kml:Placemark><kml:name>${station.id}</kml:name><kml:description>${station.name}</kml:description><kml:ExtendedData>${fc}</kml:ExtendedData><kml:Point><kml:coordinates>${station.lon},${station.lat},${station.alt}</kml:coordinates></kml:Point></kml:Placemark></kml:Document></kml:kml>`;
+}

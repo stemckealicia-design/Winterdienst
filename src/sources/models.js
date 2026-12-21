@@ -8,11 +8,13 @@ export const MODEL_CATALOG = {
   gfs_seamless: { label: 'GFS', provider: 'NOAA', family: 'noaa', res: '0,11–0,25°', range: '16 d', runs: '6-stündlich' },
   meteofrance_seamless: { label: 'AROME/ARPEGE', provider: 'Météo-France', family: 'meteofrance', res: '1,3–25 km', range: '4 d', runs: '3–6-stündlich' },
   knmi_harmonie_arome_europe: { label: 'HARMONIE-AROME', provider: 'KNMI', family: 'ecmwf', res: '5,5 km', range: '60 h', runs: 'stündlich', note: 'Regionalmodell mit IFS-Randwerten – zählt zur ECMWF-Familie' },
+  met_norway: { label: 'MET Norway', provider: 'MET Norway', family: 'ecmwf', res: '≈ 9 km', range: '≈ 2,5 d', runs: 'stündlich', note: 'Außerhalb Skandinaviens ECMWF-basiert – zählt zur ECMWF-Familie', free: true },
   ukmo_seamless: { label: 'UKMO', provider: 'UK Met Office', family: 'ukmo', res: '2–10 km', range: '7 d', runs: '6-stündlich' },
 };
 
 export const FAMILY_LABEL = {
   dwd: 'DWD ICON',
+  mosmix: 'DWD MOSMIX (Statistik)',
   ecmwf: 'ECMWF (IFS, KNMI-HARMONIE)',
   noaa: 'NOAA GFS',
   meteofrance: 'Météo-France',

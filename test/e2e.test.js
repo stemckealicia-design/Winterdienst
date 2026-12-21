@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 process.env.TELEGRAM_BOT_TOKEN = 'TEST:token';
 process.env.TELEGRAM_CHAT_IDS = '42';
 process.env.DISABLE_SCHEDULER = '1';
+// Betriebsart mit Open-Meteo-Schlüssel (Multi-Modell); MET Norway hier aus – der kostenlose Betrieb hat einen eigenen Test
+process.env.OPEN_METEO_API_KEY = 'test-key';
+process.env.ENABLE_MET_NORWAY = '0';
 
 const sent = [];
 let scenario = 'snow';
@@ -32,7 +35,7 @@ before(async () => {
   globalThis.fetch = async (input, opts = {}) => {
     const url = new URL(String(input));
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
-    if (url.host === 'api.open-meteo.com') return json(openMeteo(url));
+    if (url.host === 'customer-api.open-meteo.com') { assert.equal(url.searchParams.get('apikey'), 'test-key'); return json(openMeteo(url)); }
     if (url.host === 'maps.dwd.de') {
       if (failWarnings) return new Response('down', { status: 503 });
       return json({ type: 'FeatureCollection', features: scenario === 'snow' ? [{ properties: { IDENTIFIER: 'W-1', EVENT: 'LEICHTER SCHNEEFALL', SEVERITY: 'Minor', ONSET: new Date(now + 5 * 3600e3).toISOString(), EXPIRES: new Date(now + 14 * 3600e3).toISOString(), HEADLINE: 'Amtliche WARNUNG vor LEICHTEM SCHNEEFALL', STATUS: 'Actual' } }] : [] });

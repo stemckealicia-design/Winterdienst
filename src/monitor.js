@@ -3,20 +3,42 @@ import { config, intervals, staleAfter } from './config.js';
 import * as db from './db.js';
 import { fetchModels } from './sources/openmeteo.js';
 import { fetchCurrent, fetchHourly, fetchRadar, fetchAlerts, mosmixAsSeries } from './sources/brightsky.js';
-import { fetchWfsWarnings, classifyWarning } from './sources/warnings.js';
+import { fetchMosmixKmz, mosmixKmlAsSeries } from './sources/mosmixKmz.js';
+import { fetchMetNorway } from './sources/metno.js';
+import { MODEL_CATALOG, DEFAULT_MODELS } from './sources/models.js';
+import { runReports } from './report.js';
+import { fetchRegionRadar, regionCenter } from './sources/regionRadar.js';
+import { fetchWfsWarnings, classifyWarning, fetchRegionWarnings } from './sources/warnings.js';
 import { DEFAULT_FEEDS, AUTOBAHN_ROADS, fetchFeed, fetchAutobahn, processItems } from './sources/news.js';
 import { analyzeNews, aiEnabled } from './sources/newsAi.js';
 import { assess } from './engine/risk.js';
 import { detectChanges } from './engine/changes.js';
-import { processChanges, flushDeferred, notifySystem, sendDailySummary, berlinHour } from './notify/notifier.js';
+import { processChanges, flushDeferred, notifySystem } from './notify/notifier.js';
 import { fetchWithRetry } from './http.js';
 
 const SOURCE_LABEL = {
   warnings: 'Amtliche DWD-Warnungen', observations: 'DWD-Stationsmessung', radar: 'DWD-Radar/Nowcast',
-  models: 'Wettermodelle (Open-Meteo)', mosmix: 'DWD MOSMIX', news: 'Regionale Nachrichten',
+  models: 'Wettermodelle (Open-Meteo)', mosmix: 'DWD MOSMIX', metno: 'MET Norway', news: 'Regionale Nachrichten',
+  regionRadar: 'Radarbild Region', mapWarnings: 'Warngebiete (Karte)',
 };
-// Ausfälle dieser Quellen werden aktiv gemeldet
-const CRITICAL = ['warnings', 'models', 'observations'];
+
+// Betriebsart: Welche Quelle ist die primäre Prognose? Welche Modellfamilien werden erwartet?
+export function sourcePlan() {
+  const openMeteo = config.openMeteoMode !== 'off';
+  const families = new Set(['mosmix']);
+  if (openMeteo) for (const m of DEFAULT_MODELS) families.add(MODEL_CATALOG[m].family);
+  if (config.metNorway) families.add('ecmwf');
+  const forecast = [openMeteo && 'models', 'mosmix', config.metNorway && 'metno'].filter(Boolean);
+  return {
+    mode: config.openMeteoMode, openMeteo, metNorway: config.metNorway,
+    primary: openMeteo ? 'models' : 'mosmix',
+    forecast,
+    sources: ['warnings', 'observations', 'radar', ...forecast],
+    expected: [...families],
+  };
+}
+// Ausfälle dieser Quellen werden aktiv gemeldet (abgeschaltete Quellen nie)
+const critical = () => ['warnings', 'observations', sourcePlan().primary];
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const running = new Set();
@@ -89,6 +111,7 @@ export async function jobRadar() {
 }
 
 export async function jobModels() {
+  if (!sourcePlan().openMeteo) return; // kostenloser Basisbetrieb: Open-Meteo ist abgeschaltet
   await perLocation('models', async (loc, done) => {
     const { series, elevation } = await fetchModels(loc);
     db.saveSnapshot(loc.id, 'models', { series, elevation });
@@ -98,12 +121,70 @@ export async function jobModels() {
   });
 }
 
+// MOSMIX: Bright Sky (Stationsmessungen der letzten 24 h + MOSMIX-Grundwerte) und – wenn erreichbar –
+// direkt die MOSMIX_L-KMZ des DWD mit Glätte-Elementen (wwF, RRS1c, T5cm, TG).
+async function loadMosmix(loc) {
+  const r = await fetchHourly(loc);
+  let series = r.mosmix.length ? { ...mosmixAsSeries(r.mosmix), station: r.mosmixStation, origin: 'brightsky' } : null;
+  const stationId = r.mosmixStationId || loc.meta.mosmixId;
+  if (stationId) {
+    try {
+      const k = await fetchMosmixKmz(stationId);
+      series = { ...mosmixKmlAsSeries(k), origin: 'dwd-kmz' };
+      db.markSource('mosmix_kmz', loc.id, true, { dataTime: k.issued });
+      if (loc.meta.mosmixId !== stationId) db.updateLocation(loc.id, { meta: { mosmixId: stationId } });
+    } catch (e) {
+      db.markSource('mosmix_kmz', loc.id, false, { error: e.message });
+    }
+  }
+  db.saveSnapshot(loc.id, 'mosmix', { series, observations: r.observations });
+  return series;
+}
+
 export async function jobMosmix() {
-  await perLocation('mosmix', async (loc) => {
-    const r = await fetchHourly(loc);
-    db.saveSnapshot(loc.id, 'mosmix', { series: r.mosmix.length ? { ...mosmixAsSeries(r.mosmix), station: r.mosmixStation } : null, observations: r.observations });
-    return r.mosmix[0]?.time;
+  const primary = sourcePlan().primary === 'mosmix';
+  await perLocation('mosmix', async (loc, done) => {
+    const series = await loadMosmix(loc);
+    if (!series) throw new Error('keine MOSMIX-Prognose für den Ort');
+    done(series.issued || series.times[0]);
+    // im kostenlosen Betrieb ist MOSMIX die Hauptprognose → Neubewertung als Modelllauf
+    await reassess(loc, primary ? 'models' : 'mosmix');
+    return series.issued || series.times[0];
   });
+}
+
+export async function jobMetNorway() {
+  if (!config.metNorway) return;
+  await perLocation('metno', async (loc, done) => {
+    const series = await fetchMetNorway(loc);
+    db.saveSnapshot(loc.id, 'metno', { series });
+    done(series.updatedAt);
+    await reassess(loc, 'metno');
+    return series.updatedAt;
+  });
+}
+
+// Regionales Radarbild (für die Karte), um den Mittelpunkt der aktiven Orte
+export async function jobRegionRadar() {
+  const locs = db.listLocations({ activeOnly: true });
+  if (!locs.length) return;
+  try {
+    const r = await fetchRegionRadar(locs);
+    db.saveSnapshot(0, 'region_radar', r);
+    db.markSource('regionRadar', 0, true, { dataTime: r.frames.at(-1)?.time });
+  } catch (e) { db.markSource('regionRadar', 0, false, { error: e.message }); log('[regionRadar]', e.message); }
+}
+
+// Warngebiete (Kreisebene) für die Karte – ergänzend zur ortsgenauen Warnabfrage
+export async function jobMapWarnings() {
+  const locs = db.listLocations({ activeOnly: true });
+  if (!locs.length) return;
+  const c = regionCenter(locs);
+  try {
+    const list = await fetchRegionWarnings(c, c.radiusKm);
+    db.saveSnapshot(0, 'map_warnings', { center: c, warnings: list });
+    db.markSource('mapWarnings', 0, true);
+  } catch (e) { db.markSource('mapWarnings', 0, false, { error: e.message }); log('[mapWarnings]', e.message); }
 }
 
 export async function jobNews() {
@@ -136,7 +217,7 @@ export async function jobNews() {
 export function sourceHealth(locId, now = Date.now()) {
   const rows = db.listSourceStatus();
   const out = {};
-  for (const src of ['warnings', 'observations', 'radar', 'models', 'mosmix']) {
+  for (const src of sourcePlan().sources) {
     const r = rows.find((x) => x.source === src && x.location_id === locId);
     const last = r?.last_success ? Date.parse(r.last_success) : null;
     out[src] = { label: SOURCE_LABEL[src], lastSuccess: r?.last_success || null, lastError: r?.last_error || null, stale: !last || now - last > staleAfter[src] * 60e3 };
@@ -146,8 +227,10 @@ export function sourceHealth(locId, now = Date.now()) {
 
 export function buildAssessment(loc, now = Date.now()) {
   const settings = db.getSettings();
-  const m = db.latestSnapshot(loc.id, 'models');
+  const plan = sourcePlan();
+  const m = plan.openMeteo ? db.latestSnapshot(loc.id, 'models') : null;
   const mos = db.latestSnapshot(loc.id, 'mosmix');
+  const met = plan.metNorway ? db.latestSnapshot(loc.id, 'metno') : null;
   const obs = db.latestSnapshot(loc.id, 'observations');
   const rad = db.latestSnapshot(loc.id, 'radar');
   const health = sourceHealth(loc.id, now);
@@ -155,13 +238,24 @@ export function buildAssessment(loc, now = Date.now()) {
   const current = obs && now - Date.parse(obs.data.timestamp || obs.fetchedAt) < 90 * 60e3 ? obs.data : null;
   const radar = rad && now - Date.parse(rad.fetchedAt) < 30 * 60e3 ? rad.data : null;
   const warnings = db.activeWarnings(loc.id).map((w) => ({ ...w, ...classifyWarning(w), level: classifyWarning(w).level }));
+  // Prognosen nur verwenden, solange sie nicht zu alt sind (12 h); MOSMIX als eigene (abhängige) Familie
+  const fresh = (snap) => snap && now - Date.parse(snap.fetchedAt) < 12 * 3600e3;
+  const mosSeries = fresh(mos) ? mos.data.series : null;
+  const modelSeries = [
+    ...(fresh(m) ? m.data.series || [] : []),
+    ...(fresh(met) && met.data.series ? [met.data.series] : []),
+    ...(mosSeries ? [mosSeries] : []),
+  ];
   const a = assess({
-    location: loc, modelSeries: m?.data?.series || [], mosmix: mos?.data?.series || null,
-    current, obsHourly: mos?.data?.observations || [], radar, warnings, settings, now, health,
+    location: loc, modelSeries, mosmix: mosSeries,
+    current, obsHourly: mos?.data?.observations || [], radar, warnings, settings, now,
+    health: { ...health, models: health[plan.primary] }, expected: plan.expected,
   });
   a.warningsFresh = !health.warnings.stale;
-  a.modelsFetchedAt = m?.fetchedAt || null;
+  // Kennung des letzten Prognoselaufs (für Änderungserkennung nur bei neuem Lauf)
+  a.modelsFetchedAt = [m?.fetchedAt, mos?.data?.series?.issued || mos?.fetchedAt, met?.data?.series?.updatedAt].filter(Boolean).join('|') || null;
   a.health = health;
+  a.plan = { mode: plan.mode, primary: plan.primary };
   return a;
 }
 
@@ -185,7 +279,7 @@ export async function reassess(loc, trigger) {
   }
   let changes = detectChanges(prev, curr, settings);
   // Prognose-Änderungen nur bei neuem Modelllauf auswerten (vermeidet Flattern zwischen Radar-/Messläufen)
-  const modelUpdate = trigger === 'models' || prev.modelsFetchedAt !== curr.modelsFetchedAt;
+  const modelUpdate = trigger === 'models' || trigger === 'metno' || prev.modelsFetchedAt !== curr.modelsFetchedAt;
   const forecastKinds = new Set(['new', 'phase_change', 'escalation', 'earlier', 'more_snow', 'all_clear', 'all_clear_unconfirmed', 'colder']);
   if (!modelUpdate) changes = changes.filter((c) => !forecastKinds.has(c.kind));
 
@@ -216,6 +310,7 @@ export async function reassess(loc, trigger) {
 export async function jobHealth() {
   const settings = db.getSettings();
   const now = Date.now();
+  const CRITICAL = critical();
   for (const src of CRITICAL) {
     const rows = db.listSourceStatus().filter((r) => r.source === src);
     const locs = db.listLocations({ activeOnly: true });
@@ -231,11 +326,8 @@ export async function jobHealth() {
     }
   }
   await flushDeferred(settings);
-  // Tägliche Zusammenfassung
-  if (settings.dailySummaryHour >= 0) {
-    const h = berlinHour();
-    if (h === settings.dailySummaryHour) await sendDailySummary(db.listLocations({ activeOnly: true }));
-  }
+  // Abend-/Morgenbericht zu den eingestellten Uhrzeiten (je Tag höchstens einmal)
+  try { await runReports(settings); } catch (e) { log('[report]', e.message); }
   // Externer Totmann-Schalter (z. B. healthchecks.io): meldet, wenn der ganze Server ausfällt
   if (config.healthcheckPingUrl) {
     const allStale = CRITICAL.every((s) => db.listSourceStatus().filter((r) => r.source === s).every((r) => !r.last_success || now - Date.parse(r.last_success) > staleAfter[s] * 60e3));
@@ -251,6 +343,9 @@ export function startScheduler() {
   // gestaffelter Start, damit die Quellen nicht gleichzeitig abgefragt werden
   every('models', intervals.models, jobModels, 1);
   every('mosmix', intervals.mosmix, jobMosmix, 15);
+  every('metno', intervals.metno, jobMetNorway, 20);
+  every('regionRadar', intervals.regionRadar, jobRegionRadar, 50);
+  every('mapWarnings', 10, jobMapWarnings, 55);
   every('observations', intervals.observations, jobObservations, 25);
   every('warnings', intervals.warnings, jobWarnings, 35);
   every('radar', intervals.radar, jobRadar, 45);
@@ -263,8 +358,9 @@ export function startScheduler() {
 export async function refreshLocation(loc) {
   // Sofortiger Abruf für neu angelegten Ort
   const one = async (src, fn) => { try { await fn(loc); db.markSource(src, loc.id, true); } catch (e) { db.markSource(src, loc.id, false, { error: e.message }); } };
-  await one('models', async (l) => { const r = await fetchModels(l); db.saveSnapshot(l.id, 'models', r); });
-  await one('mosmix', async (l) => { const r = await fetchHourly(l); db.saveSnapshot(l.id, 'mosmix', { series: r.mosmix.length ? { ...mosmixAsSeries(r.mosmix), station: r.mosmixStation } : null, observations: r.observations }); });
+  if (sourcePlan().openMeteo) await one('models', async (l) => { const r = await fetchModels(l); db.saveSnapshot(l.id, 'models', r); });
+  await one('mosmix', async (l) => { if (!await loadMosmix(l)) throw new Error('keine MOSMIX-Prognose'); });
+  if (config.metNorway) await one('metno', async (l) => db.saveSnapshot(l.id, 'metno', { series: await fetchMetNorway(l) }));
   await one('observations', async (l) => db.saveSnapshot(l.id, 'observations', await fetchCurrent(l)));
   await reassess(loc, 'models');
 }

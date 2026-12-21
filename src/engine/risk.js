@@ -9,6 +9,7 @@
 // Alle Regeln liefern eine Begründung im Klartext, damit jede Stufe nachvollziehbar ist.
 import { LEVELS, levelIndex, maxLevel } from '../config.js';
 import { FAMILY_LABEL } from '../sources/models.js';
+import { sunSeries } from './sun.js';
 
 export const HAZARDS = {
   snow: { label: 'Schneefall', short: 'Schnee' },
@@ -68,6 +69,7 @@ export function buildFamilySeries(modelSeries) {
     let last = -1; fam.temp.forEach((x, i) => { if (x !== null) last = i; });
     fam.validUntil = last >= 0 ? times[last] : null;
     fam.derivedSnow = models.some((m) => m.derivedSnow);
+    fam.dependsOn = models[0].dependsOn || [];
     out.push(fam);
   }
   return out;
@@ -220,7 +222,7 @@ const sumSnow = (s, fromMs, hours) => {
 // ---------------------------------------------------------------------------
 // Hauptfunktion: Bewertung eines Einsatzgebiets
 // ---------------------------------------------------------------------------
-export function assess({ location, modelSeries = [], mosmix = null, current = null, obsHourly = [], radar = null, warnings = [], settings, now = Date.now(), health = {} }) {
+export function assess({ location, modelSeries = [], mosmix = null, current = null, obsHourly = [], radar = null, warnings = [], settings, now = Date.now(), health = {}, expected = null }) {
   const horizonMs = now + 168 * H;
   const families = buildFamilySeries(modelSeries);
   const famResults = families.map((f) => ({ family: f.family, label: f.label, series: f, events: toEvents(detectHourly(f, settings, now)).filter((e) => e.startMs <= horizonMs && e.endMs >= now - H) }));
@@ -236,10 +238,15 @@ export function assess({ location, modelSeries = [], mosmix = null, current = nu
     const firstStarts = perFam.map((x) => x.ev[0].startMs);
     const startMs = median(firstStarts);
     const earliestMs = Math.min(...firstStarts);
-    // Verfügbare Familien = solche mit Daten bis zum Ereignisbeginn
-    const available = famResults.filter((fr) => fr.series.validUntil && Date.parse(fr.series.validUntil) >= earliestMs);
-    const nAvail = Math.max(available.length, perFam.length);
-    const agreement = perFam.length / nAvail;
+    // Verfügbare Familien = solche mit Daten bis zum Ereignisbeginn.
+    // Abhängige Quellen (z. B. MOSMIX ← ICON+IFS) zählen nur, wenn keine ihrer Ursprungsfamilien verfügbar ist.
+    const availAll = famResults.filter((fr) => fr.series.validUntil && Date.parse(fr.series.validUntil) >= earliestMs);
+    const indep = availAll.filter((fr) => !(fr.series.dependsOn || []).some((p) => availAll.some((a) => a.family === p)));
+    const detInd = perFam.filter((x) => indep.includes(x.fr));
+    const dependentOnly = detInd.length === 0;
+    const nDet = Math.max(detInd.length, 1);
+    const nAvail = Math.max(indep.length, nDet);
+    const agreement = nDet / nAvail;
     const endMs = median(perFam.map((x) => x.ev[0].endMs));
 
     // Mengen (Schnee) je Familie ab Gefahrenbeginn
@@ -252,18 +259,26 @@ export function assess({ location, modelSeries = [], mosmix = null, current = nu
     const hoursAhead = Math.max(0, (startMs - now) / H);
     let level = baseLevel(hz, hoursAhead, ev, settings);
     const notes = [];
-    if (perFam.length === 1 && nAvail >= 2) { level = down(level); notes.push('nur eine Modellfamilie – herabgestuft'); }
+    // Abhängige Quelle allein: nur herabstufen, wenn mehrere unabhängige Modelle widersprechen.
+    // Bei dünner Datenbasis (kostenloser Betrieb) bleibt die Stufe erhalten – lieber Fehlalarm als stille Entwarnung –, die Sicherheit aber niedrig.
+    if (dependentOnly && indep.length >= 2) { level = down(level); notes.push('nur von abhängiger Quelle (MOSMIX) erkannt – herabgestuft'); }
+    else if (dependentOnly) notes.push('nur von MOSMIX erkannt, unabhängige Quelle widerspricht – unsicher');
+    else if (nDet === 1 && nAvail >= 2) { level = down(level); notes.push('nur eine Modellfamilie – herabgestuft'); }
     else if (agreement < 0.5 && nAvail >= 3) { level = down(level); notes.push('Minderheit der Modelle – herabgestuft'); }
     if (hoursAhead > 72) { level = cap(level, 'yellow'); notes.push('> 72 h voraus – nur Beobachtung'); }
 
-    const confidence = perFam.length >= 3 && agreement >= 0.75 ? 'hoch' : perFam.length >= 2 && agreement >= 0.5 ? 'mittel' : 'niedrig';
+    let confidence = nDet >= 3 && agreement >= 0.75 ? 'hoch' : nDet >= 2 && agreement >= 0.5 ? 'mittel' : 'niedrig';
+    // Fehlende Modelle dürfen keine hohe Sicherheit vortäuschen
+    if (dependentOnly) confidence = 'niedrig';
+    if (nAvail < 2) { confidence = 'niedrig'; notes.push('nur eine unabhängige Prognosequelle verfügbar – keine Bestätigung möglich'); }
+    else if (nAvail < 3 && confidence === 'hoch') confidence = 'mittel';
     const mosmixAgrees = mosmixEvents.some((e) => e.hazard === hz && Math.abs(e.startMs - startMs) <= 12 * H);
     hazards.push({
       hazard: hz, label: HAZARDS[hz].label, level, kind: 'forecast',
       start: new Date(startMs).toISOString(), earliestStart: new Date(earliestMs).toISOString(),
       end: endMs ? new Date(endMs).toISOString() : null,
       hoursAhead: round(hoursAhead, 1),
-      agreement: { detect: perFam.length, available: nAvail, families: perFam.map((x) => x.fr.label), missing: available.filter((a) => !perFam.some((p) => p.fr === a)).map((a) => a.label), mosmix: mosmixAgrees },
+      agreement: { detect: nDet, available: nAvail, families: perFam.map((x) => x.fr.label), missing: indep.filter((a) => !perFam.some((p) => p.fr === a)).map((a) => a.label), dependentOnly, mosmix: mosmixAgrees },
       confidence,
       snow: hz === 'snow' ? { median24: round(ev.amount24), min24: round(Math.min(...amounts24)), max24: round(Math.max(...amounts24)), median12: round(ev.amount12) } : undefined,
       reason: perFam[0].ev[0].reason,
@@ -314,8 +329,13 @@ export function assess({ location, modelSeries = [], mosmix = null, current = nu
   // --- Datenlage: fehlende/veraltete Quellen ---
   const dataIssues = [];
   if (!families.length) dataIssues.push('Keine Modellprognosen verfügbar');
-  for (const [src, h] of Object.entries(health)) if (h.stale) dataIssues.push(`${h.label || src}: ${h.lastSuccess ? 'veraltet' : 'noch nie erfolgreich'}`);
-  const complete = families.length >= 2 && !health.warnings?.stale && !health.models?.stale;
+  for (const [src, h] of Object.entries(health)) {
+    const msg = `${h?.label || src}: ${h?.lastSuccess ? 'veraltet' : 'noch nie erfolgreich'}`;
+    if (h?.stale && !dataIssues.includes(msg)) dataIssues.push(msg);
+  }
+  // Vollständig = amtliche Warnungen aktuell UND die primäre Prognosequelle (health.models) aktuell.
+  // Wie belastbar die Prognose ist, beschreibt separat `basis` (Anzahl unabhängiger Familien).
+  const complete = families.length >= 1 && !health.warnings?.stale && !health.models?.stale;
 
   const level = maxLevel('green', ...hazards.map((h) => h.level), ...measured.map((m) => m.level), ...official.map((w) => w.level));
   const relevant = [...hazards.filter((h) => levelIndex(h.level) >= 1), ...official.map((w) => ({ hazard: w.hazard, label: w.event, level: w.level, start: w.onset, kind: 'official' }))]
@@ -325,8 +345,25 @@ export function assess({ location, modelSeries = [], mosmix = null, current = nu
   const dangerStart = [...hazards.filter((h) => levelIndex(h.level) >= 2).map((h) => h.start), ...official.filter((w) => levelIndex(w.level) >= 2).map((w) => w.onset), ...measured.filter((m) => levelIndex(m.level) >= 2).map((m) => m.start || new Date(now).toISOString())]
     .sort()[0] || null;
 
+  // Datenbasis transparent machen: wie viele unabhängige Prognosefamilien stehen tatsächlich zur Verfügung?
+  const famIndep = famResults.filter((fr) => !(fr.series.dependsOn || []).some((p) => famResults.some((a) => a.family === p)));
+  const basis = {
+    independent: famIndep.length,
+    families: famResults.map((f) => ({ family: f.family, label: f.label, dependent: famIndep.every((x) => x !== f) })),
+    expected: expected || null,
+    missing: (expected || []).filter((e) => !famResults.some((f) => f.family === e)),
+    rating: famIndep.length >= 3 ? 'voll' : famIndep.length === 2 ? 'eingeschränkt' : famIndep.length === 1 ? 'stark eingeschränkt' : 'keine Prognose',
+  };
+  if (famIndep.length < 2 && families.length) dataIssues.push(`Nur ${famIndep.length} unabhängige Prognosequelle – kein Modellvergleich möglich`);
+  // Kritische Zeitfenster (≥ Orange) für die Zeitachse
+  const windows = [
+    ...hazards.filter((h) => levelIndex(h.level) >= 2).map((h) => ({ hazard: h.hazard, label: h.label, level: h.level, start: h.start, end: h.end || new Date(Date.parse(h.start) + H).toISOString(), kind: 'forecast' })),
+    ...official.filter((w) => levelIndex(w.level) >= 2).map((w) => ({ hazard: w.hazard, label: w.event, level: w.level, start: w.onset, end: w.expires, kind: 'official' })),
+  ];
   return {
     locationId: location.id, locationName: location.name,
+    basis, windows,
+    sun: sunSeries(now, 2, location.lat, location.lon),
     createdAt: new Date(now).toISOString(),
     level, complete, dataIssues,
     hazards: hazards.sort((a, b) => levelIndex(b.level) - levelIndex(a.level) || Date.parse(a.start) - Date.parse(b.start)),
@@ -376,6 +413,7 @@ function consensusHourly(families, mosmix, famResults, now) {
       temp: round(median(temps)), tempMin: temps.length ? round(Math.min(...temps)) : null, tempMax: temps.length ? round(Math.max(...temps)) : null,
       dew: round(median(g('dew'))), ground: round(median(vals.map(({ f, i }) => num(f.surf[i]) ?? num(f.soil0[i])))),
       precip: round(median(g('precip')), 2), snow: round(median(g('snow')), 2), prob: round(median(g('prob')), 0),
+      fzl: round(median(g('fzl')), -1),
       perFamily: Object.fromEntries(vals.map(({ f, i }) => [f.family, num(f.temp[i])])),
       mosmixTemp: mi >= 0 ? num(mosmix.temp[mi]) : null,
       hazards: [...hz],

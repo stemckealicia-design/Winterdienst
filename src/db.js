@@ -94,6 +94,33 @@ CREATE TABLE IF NOT EXISTS notifications (
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_notif_key ON notifications(dedupe_key, created_at);
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,             -- evening | morning | manual
+  for_date TEXT NOT NULL,         -- Berliner Kalenderdatum YYYY-MM-DD
+  created_at TEXT NOT NULL,
+  level TEXT NOT NULL,
+  text TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reports ON reports(kind, for_date);
+-- Manuelle Rückmeldungen zur Prognosequalität (nur Auswertung, KEINE automatische Schwellenanpassung)
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL,
+  location_id INTEGER,
+  ref_type TEXT NOT NULL,         -- change | warning | free
+  ref_id TEXT,
+  hazard TEXT,
+  level TEXT,
+  predicted_start TEXT,
+  outcome TEXT NOT NULL,          -- occurred | not_occurred | earlier | later | missed
+  offset_hours REAL,
+  note TEXT,
+  snapshot TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_feedback ON feedback(created_at);
 `;
 
 export const DEFAULT_LOCATIONS = [
@@ -279,6 +306,57 @@ export function listNotifications(limit = 50) {
   return db.prepare('SELECT * FROM notifications ORDER BY id DESC LIMIT ?').all(limit);
 }
 
+// ---------- Lageberichte ----------
+export function reportExists(kind, forDate) {
+  return !!db.prepare('SELECT 1 FROM reports WHERE kind = ? AND for_date = ?').get(kind, forDate);
+}
+export function saveReport(r) {
+  const res = db.prepare('INSERT INTO reports (kind, for_date, created_at, level, text, payload, status) VALUES (?,?,?,?,?,?,?)')
+    .run(r.kind, r.forDate, nowIso(), r.level, r.text, JSON.stringify(r.payload || {}), r.status || null);
+  return Number(res.lastInsertRowid);
+}
+export function updateReportStatus(id, status) { db.prepare('UPDATE reports SET status = ? WHERE id = ?').run(status, id); }
+export function listReports(limit = 20) {
+  return db.prepare('SELECT id, kind, for_date, created_at, level, text, payload, status FROM reports ORDER BY id DESC LIMIT ?').all(limit)
+    .map((r) => ({ ...r, payload: parse(r.payload, {}) }));
+}
+
+// ---------- Rückmeldungen zur Prognosequalität ----------
+export const FEEDBACK_OUTCOMES = ['occurred', 'not_occurred', 'earlier', 'later', 'missed'];
+export function addFeedback(f) {
+  const r = db.prepare(`INSERT INTO feedback (created_at, location_id, ref_type, ref_id, hazard, level, predicted_start, outcome, offset_hours, note, snapshot)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(nowIso(), f.locationId ?? null, f.refType, f.refId ?? null, f.hazard ?? null, f.level ?? null, f.predictedStart ?? null,
+      f.outcome, f.offsetHours ?? null, f.note ?? null, JSON.stringify(f.snapshot || {}));
+  return Number(r.lastInsertRowid);
+}
+export function listFeedback(limit = 500) {
+  return db.prepare('SELECT * FROM feedback ORDER BY id DESC LIMIT ?').all(limit).map((r) => ({ ...r, snapshot: parse(r.snapshot, {}) }));
+}
+export function feedbackStats() {
+  const rows = db.prepare('SELECT hazard, outcome, COUNT(*) AS n, AVG(offset_hours) AS avgOffset FROM feedback GROUP BY hazard, outcome').all();
+  const byHazard = {};
+  for (const r of rows) {
+    const h = byHazard[r.hazard || 'unbekannt'] ||= { total: 0, occurred: 0, not_occurred: 0, earlier: 0, later: 0, missed: 0, avgOffset: {} };
+    h[r.outcome] = r.n; h.total += r.n;
+    if (r.avgOffset != null) h.avgOffset[r.outcome] = Math.round(r.avgOffset * 10) / 10;
+  }
+  for (const h of Object.values(byHazard)) {
+    const warned = h.occurred + h.not_occurred + h.earlier + h.later;
+    // Trefferquote der Warnungen und Anteil verpasster Ereignisse – nur beschreibend
+    h.hitRate = warned ? Math.round(((h.occurred + h.earlier + h.later) / warned) * 100) : null;
+    h.falseAlarmRate = warned ? Math.round((h.not_occurred / warned) * 100) : null;
+  }
+  return byHazard;
+}
+export function findChange(id) {
+  const r = db.prepare('SELECT * FROM changes WHERE id = ?').get(id);
+  return r ? { ...r, payload: parse(r.payload, {}) } : null;
+}
+export function findWarning(id) {
+  return db.prepare('SELECT * FROM warnings WHERE id = ? ORDER BY last_seen DESC LIMIT 1').get(id) || null;
+}
+
 // ---------- Aufräumen ----------
 export function prune() {
   const d = (days) => new Date(Date.now() - days * 86400e3).toISOString();
@@ -286,5 +364,7 @@ export function prune() {
   db.prepare('DELETE FROM assessments WHERE created_at < ?').run(d(30));
   db.prepare('DELETE FROM news WHERE first_seen < ?').run(d(30));
   db.prepare('DELETE FROM notifications WHERE created_at < ?').run(d(180));
-  db.prepare('DELETE FROM changes WHERE created_at < ?').run(d(180));
+  db.prepare('DELETE FROM changes WHERE created_at < ?').run(d(365));
+  db.prepare('DELETE FROM reports WHERE created_at < ?').run(d(180));
+  // Rückmeldungen werden NICHT gelöscht (Langzeitauswertung)
 }

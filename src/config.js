@@ -35,7 +35,14 @@ export const config = {
 
   // Datenquellen
   openMeteoApiKey: env.OPEN_METEO_API_KEY || '', // Pflicht bei gewerblicher Nutzung (Open-Meteo-Lizenz)
-  userAgent: env.HTTP_USER_AGENT || 'winterdienst-wetterzentrale/1.0',
+  // Betriebsart der Modellvergleichs-Erweiterung:
+  //   commercial    – Open-Meteo mit API-Schlüssel (gewerblich zulässig)
+  //   noncommercial – freie Open-Meteo-API (NUR für nicht-kommerzielle Tests zulässig)
+  //   off           – kostenloser Basisbetrieb ausschließlich mit DWD-Daten (Standard ohne Schlüssel)
+  openMeteoMode: env.OPEN_METEO_API_KEY ? 'commercial' : env.OPEN_METEO_NONCOMMERCIAL === '1' ? 'noncommercial' : 'off',
+  // MET Norway Locationforecast (frei, auch gewerblich, Quellenangabe + identifizierender User-Agent erforderlich)
+  metNorway: env.ENABLE_MET_NORWAY !== '0',
+  userAgent: env.HTTP_USER_AGENT || `winterdienst-wetterzentrale/1.1 (+${(env.BASE_URL || 'https://github.com').replace(/\/$/, '')})`,
 
   // Optionale KI-Auswertung der Nachrichten
   anthropicApiKey: env.ANTHROPIC_API_KEY || '',
@@ -53,6 +60,8 @@ export const intervals = {
   radar: 5,         // DWD-Radar RV (5-Minuten-Takt, 2 h Vorhersage)
   models: 30,       // Open-Meteo Multi-Modell (ICON-D2 3-stündlich, ICON-EU/GFS 6/3-stündl., IFS 6-stündl.)
   mosmix: 60,       // DWD MOSMIX (stündlich)
+  metno: 60,        // MET Norway Locationforecast (stündlich, mit If-Modified-Since)
+  regionRadar: 5,   // Regionales Radarbild für die Karte
   ensemble: 180,    // Ensemble-Wahrscheinlichkeiten (6–12-stündliche Läufe)
   news: 30,         // Regionale Nachrichten
 };
@@ -64,6 +73,8 @@ export const staleAfter = {
   radar: 30,
   models: 240,
   mosmix: 240,
+  metno: 240,
+  regionRadar: 30,
   ensemble: 900,
   news: 240,
 };
@@ -71,8 +82,8 @@ export const staleAfter = {
 export const defaultSettings = {
   notifyMinLevel: 'orange',                 // ab dieser Stufe wird benachrichtigt
   notifyYellowHazards: ['snow', 'freezing_rain', 'freezing_wet'], // diese Gefahren auch schon bei Gelb melden
-  quietHours: { enabled: true, start: 22, end: 6 },
-  nightMinLevel: 'red',                     // nachts nur ab dieser Stufe (plus Ausfälle + neue amtl. Warnungen ≥ Orange)
+  quietHours: { enabled: false, start: 22, end: 6 }, // Standard AUS: Winterdienst muss nachts erreichbar sein
+  nightMinLevel: 'orange',                  // bei aktivierter Nachtruhe: ab dieser Stufe trotzdem sofort zustellen
   cooldownHours: 6,                         // gleiche Meldung frühestens nach X Stunden erneut
   earlierStartHours: 2,                     // Gefahrenbeginn um ≥ X h vorgezogen → melden
   snowIncreaseCm: 1,                        // Schneemenge um ≥ X cm gestiegen → melden
@@ -81,7 +92,8 @@ export const defaultSettings = {
   snowRedCm12h: 3,                          // Schnee ≥ X cm in 12 h → Rot
   frostThresholdC: 0.5,                     // Luft-/Bodentemperatur ≤ X °C gilt als frostkritisch
   nowcastMinutes: 120,                      // Radar-Vorhersagehorizont
-  dailySummaryHour: 16,                     // tägliche Lagezusammenfassung (−1 = aus)
+  eveningReport: { enabled: true, time: '17:00' },  // Abendbericht mit Ausblick auf die Nacht
+  morningReport: { enabled: false, time: '04:00' }, // optionaler Morgenbericht
   extraFeeds: [],                           // zusätzliche RSS-Feeds: [{ id, name, url, regional, kind: 'rss' }]
 };
 

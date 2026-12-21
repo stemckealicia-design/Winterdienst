@@ -30,10 +30,13 @@ export function isNotifiable(c, settings) {
   return false;
 }
 
-// Darf die Meldung nachts sofort raus?
+// Darf die Meldung während der (optionalen) Nachtruhe sofort raus?
+// Orange/Rot (Standard-Schwelle), Verschiebungen des Gefahrenbeginns ab Orange, neue amtliche Warnungen,
+// Kurzfrist-/Messwarnungen ab Orange und Entwarnungen von Orange/Rot gehen immer sofort raus.
 export function allowedAtNight(c, settings) {
-  if (levelIndex(c.level) >= levelIndex(settings.nightMinLevel)) return true;
-  if (c.kind === 'official_new' && levelIndex(c.level) >= 2) return true;
+  const min = levelIndex(settings.nightMinLevel || 'orange');
+  if (levelIndex(c.level) >= Math.min(min, 2)) return true;
+  if (['earlier', 'official_new', 'short_term', 'measured'].includes(c.kind) && levelIndex(c.level) >= 2) return true;
   return false;
 }
 
@@ -82,7 +85,7 @@ export function formatMessage(location, assessment, changes) {
   return { html: lines.join('\n'), title: `${location.name}: ${top.title}`, level: levelIndex(top.level) > levelIndex(lvl) ? top.level : lvl };
 }
 
-async function deliver({ html, title, level, locationId, keys, kind }) {
+export async function deliver({ html, title, level, locationId, keys, kind }) {
   const plain = html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const ch = channelsConfigured();
   const ids = keys.map((k) => db.logNotification({ locationId, dedupeKey: k, level, kind, text: plain, status: 'pending' }));
@@ -143,18 +146,6 @@ export async function flushDeferred(settings, now = Date.now()) {
 export async function notifySystem(title, text, level = 'red') {
   const html = `${level === 'red' ? '⚠️' : '✅'} <b>${escapeHtml(title)}</b>\n${escapeHtml(text)}\n<a href="${config.baseUrl}/#quellen">Quellenstatus</a>`;
   return deliver({ html, title, level, locationId: null, keys: [`system:${title}:${Math.floor(Date.now() / H)}`], kind: 'system' });
-}
-
-export async function sendDailySummary(locations) {
-  const key = `daily:${new Date().toISOString().slice(0, 10)}`;
-  if (db.lastNotification(key)) return 'duplicate';
-  const parts = ['📋 <b>Tägliche Lageübersicht Winterdienst</b>'];
-  for (const loc of locations) {
-    const a = db.latestAssessment(loc.id); if (!a) continue;
-    parts.push(`${EMOJI[a.level]} <b>${escapeHtml(loc.name)}</b>: ${escapeHtml(a.summary)}`);
-  }
-  parts.push(`<a href="${config.baseUrl}">Dashboard</a>`);
-  return deliver({ html: parts.join('\n\n'), title: 'Tägliche Lageübersicht', level: 'green', locationId: null, keys: [key], kind: 'daily' });
 }
 
 export async function sendTest() {

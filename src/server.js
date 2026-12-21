@@ -5,11 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { config, LEVEL_LABEL, staleAfter, intervals } from './config.js';
 import * as db from './db.js';
-import { geocode } from './sources/openmeteo.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { geocode } from './sources/geocode.js';
 import { DEFAULT_FEEDS, AUTOBAHN_ROADS } from './sources/news.js';
 import { MODEL_CATALOG, FAMILY_LABEL } from './sources/models.js';
 import { channelsConfigured } from './notify/channels.js';
 import { sendTest } from './notify/notifier.js';
+import { createAndSendReport } from './report.js';
 import * as monitor from './monitor.js';
 import { aiEnabled } from './sources/newsAi.js';
 
@@ -68,12 +70,71 @@ function overview() {
         id: l.id, name: l.name, lat: l.lat, lon: l.lon, postcode: l.postcode, active: l.active,
         level: a?.level || null, summary: a?.summary || null, complete: a?.complete ?? false, dataIssues: a?.dataIssues || [],
         next: a?.next || null, dangerStart: a?.dangerStart || null, updatedAt: a?.createdAt || null,
+        temp: a?.current?.temp ?? a?.hourly?.[0]?.temp ?? null, condition: a?.current?.condition || null,
+        hazards: (a?.hazards || []).filter((h) => h.level !== 'green').slice(0, 4).map((h) => ({ hazard: h.hazard, label: h.label, level: h.level, start: h.start, confidence: h.confidence })),
+        official: (a?.official || []).map((w) => ({ event: w.event, level: w.level, onset: w.onset, expires: w.expires })),
+        basis: a?.basis || null,
       };
     }),
+    plan: planInfo(),
     demo: config.demoMode,
     channels: channelsConfigured(), ai: aiEnabled(), adminEnabled: !!(config.adminToken && config.adminToken.length >= 16),
     settings: db.getSettings(),
   };
+}
+
+// Betriebsart + Einschränkungen transparent machen
+function planInfo() {
+  const plan = monitor.sourcePlan();
+  const limits = [];
+  if (!plan.openMeteo) {
+    limits.push('Kein Multi-Modell-Vergleich (ICON-D2, GFS, AROME, UKMO nicht aktiv) – die Prognosesicherheit wird deshalb höchstens als „niedrig“ ausgewiesen.');
+    limits.push('Keine Frostgrenze (Nullgradgrenze) und keine modellierte Straßenoberflächentemperatur; Boden = MOSMIX-5-cm-Temperatur (Näherung).');
+    limits.push('MOSMIX gilt für die nächstgelegene DWD-Station, nicht exakt für den Ort.');
+    if (plan.metNorway) limits.push('MET Norway nutzt in Deutschland ECMWF IFS – zählt mit MOSMIX nicht als unabhängige Bestätigung.');
+  } else if (plan.mode === 'noncommercial') {
+    limits.push('Open-Meteo läuft OHNE Schlüssel – laut Lizenz nur für nicht-kommerzielle Tests zulässig.');
+  }
+  const active = [
+    { id: 'warnings', name: 'DWD-Warnungen (GeoServer WFS, Ersatz Bright Sky)', licence: 'DWD Open Data, frei gewerblich nutzbar' },
+    { id: 'observations', name: 'DWD-Stationsmessungen (Bright Sky)', licence: 'DWD Open Data, frei gewerblich nutzbar' },
+    { id: 'radar', name: 'DWD-Radar RV mit Nowcast (Bright Sky)', licence: 'DWD Open Data, frei gewerblich nutzbar' },
+    { id: 'mosmix', name: 'DWD MOSMIX_L (direkt, Ersatz Bright Sky)', licence: 'DWD Open Data, frei gewerblich nutzbar' },
+    ...(plan.metNorway ? [{ id: 'metno', name: 'MET Norway Locationforecast', licence: 'CC BY 4.0, frei gewerblich nutzbar' }] : []),
+    ...(plan.openMeteo ? [{ id: 'models', name: `Open-Meteo Multi-Modell (${plan.mode === 'commercial' ? 'mit Schlüssel' : 'ohne Schlüssel – nur nicht-kommerziell'})`, licence: plan.mode === 'commercial' ? 'kostenpflichtiges Abo' : 'nur nicht-kommerziell' }] : []),
+  ];
+  return { mode: plan.mode, primary: plan.primary, expectedFamilies: plan.expected, active, limits };
+}
+
+// Laufzeit-Verifikation einer Quelle: live verifiziert / noch nicht verifiziert / nicht verfügbar
+function verification(rows) {
+  if (!rows.length || rows.every((r) => !r.last_attempt)) return 'noch nicht verifiziert';
+  if (rows.some((r) => r.last_success)) return 'live verifiziert';
+  return 'nicht verfügbar';
+}
+
+function mapData() {
+  const now = Date.now();
+  const rad = db.latestSnapshot(0, 'region_radar');
+  const mw = db.latestSnapshot(0, 'map_warnings');
+  const ov = overview().locations.filter((l) => l.active);
+  return {
+    locations: ov.map(({ id, name, lat, lon, level, dangerStart, complete, hazards }) => ({ id, name, lat, lon, level, dangerStart, complete, hazards })),
+    radar: rad ? { ...rad.data, fetchedAt: rad.fetchedAt, stale: now - Date.parse(rad.fetchedAt) > staleAfter.regionRadar * 60e3 } : null,
+    warnings: mw ? { list: mw.data.warnings, fetchedAt: mw.fetchedAt, stale: now - Date.parse(mw.fetchedAt) > 30 * 60e3 } : null,
+  };
+}
+
+function lastCheck() {
+  const f = new URL('../data/source-check.json', import.meta.url);
+  try { return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null; } catch { return null; }
+}
+
+function feedbackCsv() {
+  const head = ['id', 'created_at', 'location', 'ref_type', 'ref_id', 'hazard', 'level', 'predicted_start', 'outcome', 'offset_hours', 'note'];
+  const locs = Object.fromEntries(db.listLocations().map((l) => [l.id, l.name]));
+  const q = (v) => { const s = v == null ? '' : String(v); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  return [head.join(';'), ...db.listFeedback(100000).map((f) => [f.id, f.created_at, locs[f.location_id] || '', f.ref_type, f.ref_id, f.hazard, f.level, f.predicted_start, f.outcome, f.offset_hours, f.note].map(q).join(';'))].join('\n');
 }
 
 function locationDetail(id) {
@@ -97,6 +158,8 @@ function sources() {
       const limit = (staleAfter[base] || staleAfter.news) * 60e3;
       return { ...r, location: locs[r.location_id] || null, stale: !r.last_success || now - Date.parse(r.last_success) > limit, staleAfterMin: limit / 60e3 };
     }),
+    verification: Object.fromEntries([...new Set(rows.map((r) => r.source))].map((src) => [src, verification(rows.filter((r) => r.source === src))])),
+    plan: planInfo(), lastCheck: lastCheck(),
     intervals, models: MODEL_CATALOG, families: FAMILY_LABEL,
     feeds: DEFAULT_FEEDS.map(({ id, name, kind, verified }) => ({ id, name, kind, verified: verified !== false })), roads: AUTOBAHN_ROADS,
   };
@@ -111,6 +174,9 @@ async function api(req, res, url) {
   if (p === '/api/news' && m === 'GET') return send(res, 200, { news: db.recentNews(Number(url.searchParams.get('hours')) || 72, 150) });
   if (p === '/api/history' && m === 'GET') return send(res, 200, { changes: db.listChanges({ limit: 150 }), notifications: db.listNotifications(100) });
   if (p === '/api/sources' && m === 'GET') return send(res, 200, sources());
+  if (p === '/api/map' && m === 'GET') return send(res, 200, mapData());
+  if (p === '/api/reports' && m === 'GET') return send(res, 200, { reports: db.listReports(20) });
+  if (p === '/api/feedback' && m === 'GET') return send(res, 200, { feedback: db.listFeedback(200), stats: db.feedbackStats(), outcomes: db.FEEDBACK_OUTCOMES });
 
   if (p.startsWith('/api/admin/')) {
     const auth = adminAuth(req);
@@ -138,9 +204,16 @@ async function api(req, res, url) {
       if (m === 'DELETE') { db.deleteLocation(id); return send(res, 204, ''); }
     }
     if (p === '/api/admin/settings' && m === 'PUT') return send(res, 200, db.saveSettings(validateSettings(await readBody(req))));
+    if (p === '/api/admin/feedback' && m === 'POST') return send(res, 201, { id: addFeedbackFromBody(await readBody(req)) });
+    if (p === '/api/admin/feedback.csv' && m === 'GET') return send(res, 200, feedbackCsv(), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="rueckmeldungen.csv"' });
+    if ((r = p.match(/^\/api\/admin\/report\/(evening|morning|manual)$/)) && m === 'POST') {
+      const b = await readBody(req);
+      const out = await createAndSendReport(r[1], { send: b.send === true });
+      return send(res, 200, { id: out.id, text: out.html, level: out.report.level });
+    }
     if (p === '/api/admin/test-notification' && m === 'POST') return send(res, 200, { status: await sendTest() });
     if ((r = p.match(/^\/api\/admin\/run\/(\w+)$/)) && m === 'POST') {
-      const jobs = { warnings: monitor.jobWarnings, models: monitor.jobModels, observations: monitor.jobObservations, radar: monitor.jobRadar, mosmix: monitor.jobMosmix, news: monitor.jobNews, health: monitor.jobHealth };
+      const jobs = { warnings: monitor.jobWarnings, models: monitor.jobModels, observations: monitor.jobObservations, radar: monitor.jobRadar, mosmix: monitor.jobMosmix, metno: monitor.jobMetNorway, regionRadar: monitor.jobRegionRadar, mapWarnings: monitor.jobMapWarnings, news: monitor.jobNews, health: monitor.jobHealth };
       if (!jobs[r[1]]) return send(res, 404, { error: 'Job unbekannt' });
       await jobs[r[1]]();
       return send(res, 200, { ok: true });
@@ -150,6 +223,28 @@ async function api(req, res, url) {
 }
 
 const LEVELS = ['green', 'yellow', 'orange', 'red'];
+
+// Rückmeldung zur Prognosequalität. Wird nur gespeichert – Schwellen werden NICHT automatisch angepasst.
+export function addFeedbackFromBody(b) {
+  if (!db.FEEDBACK_OUTCOMES.includes(b.outcome)) throw Object.assign(new Error('Ergebnis ungültig'), { status: 400 });
+  const f = { outcome: b.outcome, note: b.note ? String(b.note).slice(0, 1000) : null };
+  const off = Number(b.offsetHours);
+  if (['earlier', 'later'].includes(b.outcome) && Number.isFinite(off) && Math.abs(off) <= 72) f.offsetHours = b.outcome === 'earlier' ? -Math.abs(off) : Math.abs(off);
+  if (b.refType === 'change') {
+    const c = db.findChange(Number(b.refId)); if (!c) throw Object.assign(new Error('Meldung unbekannt'), { status: 404 });
+    Object.assign(f, { refType: 'change', refId: String(c.id), locationId: c.location_id, hazard: c.hazard, level: c.level, predictedStart: c.payload?.start || null, snapshot: { title: c.title, detail: c.detail, created_at: c.created_at } });
+  } else if (b.refType === 'warning') {
+    const w = db.findWarning(String(b.refId)); if (!w) throw Object.assign(new Error('Warnung unbekannt'), { status: 404 });
+    Object.assign(f, { refType: 'warning', refId: w.id, locationId: w.location_id, hazard: w.event, level: w.level, predictedStart: w.onset, snapshot: { headline: w.headline } });
+  } else {
+    // nicht erkannte Gefahr (oder freie Rückmeldung)
+    const loc = db.getLocation(Number(b.locationId)); if (!loc) throw Object.assign(new Error('Ort erforderlich'), { status: 400 });
+    const t = b.time && !Number.isNaN(Date.parse(b.time)) ? new Date(b.time).toISOString() : null;
+    Object.assign(f, { refType: 'free', locationId: loc.id, hazard: typeof b.hazard === 'string' ? b.hazard.slice(0, 40) : null, predictedStart: t });
+  }
+  return db.addFeedback(f);
+}
+
 export function validateSettings(b) {
   const out = {};
   const numIn = (k, lo, hi) => { if (b[k] !== undefined) { const v = Number(b[k]); if (Number.isFinite(v) && v >= lo && v <= hi) out[k] = v; } };
@@ -161,7 +256,11 @@ export function validateSettings(b) {
     if (s >= 0 && s < 24 && e >= 0 && e < 24) out.quietHours = { enabled: !!b.quietHours.enabled, start: s, end: e };
   }
   numIn('cooldownHours', 1, 48); numIn('earlierStartHours', 1, 24); numIn('snowIncreaseCm', 0.2, 20); numIn('tempDropK', 0.5, 10);
-  numIn('snowOrangeCm24h', 0.1, 30); numIn('snowRedCm12h', 0.5, 50); numIn('frostThresholdC', -2, 3); numIn('nowcastMinutes', 15, 120); numIn('dailySummaryHour', -1, 23);
+  numIn('snowOrangeCm24h', 0.1, 30); numIn('snowRedCm12h', 0.5, 50); numIn('frostThresholdC', -2, 3); numIn('nowcastMinutes', 15, 120);
+  for (const k of ['eveningReport', 'morningReport']) {
+    const r = b[k];
+    if (r && typeof r === 'object' && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(r.time))) out[k] = { enabled: !!r.enabled, time: String(r.time) };
+  }
   if (Array.isArray(b.extraFeeds)) {
     out.extraFeeds = b.extraFeeds.filter((f) => f && /^https:\/\//.test(f.url)).slice(0, 20)
       .map((f, i) => ({ id: `extra${i}`, name: String(f.name || f.url).slice(0, 60), url: String(f.url).slice(0, 500), regional: !!f.regional, kind: 'rss' }));
@@ -189,7 +288,7 @@ export function createApp() {
     const url = new URL(req.url, 'http://localhost');
     try {
       if (url.pathname === '/healthz') {
-        const s = sources().status.filter((x) => ['warnings', 'models'].includes(x.source));
+        const s = sources().status.filter((x) => ['warnings', monitor.sourcePlan().primary].includes(x.source));
         const ok = s.length > 0 && s.every((x) => !x.stale);
         return send(res, ok ? 200 : 503, { ok, stale: s.filter((x) => x.stale).map((x) => `${x.source}@${x.location}`) });
       }
