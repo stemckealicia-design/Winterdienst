@@ -10,8 +10,8 @@ Ziel: eine dauerhaft erreichbare App mit echten Wetterdaten, Push-Benachrichtigu
 |---|---|---|
 | Server (läuft rund um die Uhr, ruft Daten ab, versendet Push) | **Hetzner Cloud CX23** (x86, 2 vCPU, 4 GB RAM, 40 GB, Standort Deutschland) | ca. 5,49 € + 0,50 € IPv4 = **ca. 6 € netto (ca. 7,10 € brutto) im Monat**, stundengenau abgerechnet, monatlich kündbar |
 | Adresse + HTTPS (Pflicht für Push) | **DuckDNS** (kostenlos) oder eigene Domain | 0 € bzw. ca. 1 €/Monat |
-| Push-Benachrichtigung | Web Push über Apple/Google/Mozilla | 0 € |
-| Ausfallüberwachung + nächtlicher Alarm | **healthchecks.io** + **ntfy**-App (+ optional UptimeRobot) | 0 € |
+| Push-Benachrichtigung (später, optional) | Web Push über Apple/Google/Mozilla | 0 € |
+| Ausfallüberwachung | **healthchecks.io** (E-Mail; Handy-Alarm per ntfy später möglich) | 0 € |
 | Sicherung außer Haus | **Backblaze B2**, Rechenzentrum EU (bis 10 GB kostenlos, ohne Kreditkarte) | 0 € |
 | Wetterdaten | DWD, Bright Sky, MET Norway | 0 € |
 
@@ -23,25 +23,19 @@ Wartung: Sicherheitsupdates installiert der Server selbst (Neustart bei Bedarf u
 
 ---
 
-## Schritt 1 – Ausfallüberwachung und nächtlicher Alarm (kostenlos)
+## Schritt 1 – Ausfallüberwachung (healthchecks.io, kostenlos)
 
-Fällt der Server aus, kann er selbst keine Push-Nachricht mehr senden. Deshalb meldet ein **unabhängiger** Dienst den Ausfall – über einen eigenen Alarmweg aufs Handy (ntfy), zusätzlich per E-Mail.
+Ein vom Server **unabhängiger** Dienst meldet per E-Mail, wenn der Server ausfällt, Wetterdaten veralten oder die Sicherung ausbleibt.
 
 1. Auf **healthchecks.io** ein kostenloses Konto anlegen.
 2. Den vorhandenen Check umbenennen in **„Winterdienst“**: *Period* **5 minutes**, *Grace* **15 minutes**. Die **Ping-URL** (`https://hc-ping.com/…`) notieren.
 3. Einen zweiten Check **„Winterdienst Sicherung“** anlegen: *Period* **1 day**, *Grace* **2 hours**. Auch diese Ping-URL notieren.
-4. Nächtlicher Alarm aufs Handy:
-   - Die kostenlose App **ntfy** installieren (App Store / Google Play).
-   - In healthchecks.io unter *Integrations* → **ntfy** hinzufügen: Server `https://ntfy.sh`, als *Topic* einen langen Zufallsnamen (z. B. `wd-` + 20 zufällige Zeichen – wer ihn kennt, kann mitlesen), Priorität bei „down“ auf **max/urgent**.
-   - In der ntfy-App dasselbe Topic abonnieren und mit *Test* in healthchecks.io prüfen, dass die Meldung ankommt.
-   - Die ntfy-App im Fokus/„Nicht stören“ als Ausnahme zulassen (iPhone: *Einstellungen → Fokus → Nicht stören → Apps*; Android: in ntfy *Abo → Benachrichtigungen → „Nicht stören“ überschreiben*).
-5. Die E-Mail-Benachrichtigung aktiv lassen (zweiter Weg).
+4. Die E-Mail-Benachrichtigung aktiv lassen (*Integrations*). Ein Alarm aufs Handy (ntfy) kann später ergänzt werden, siehe „Später: Benachrichtigungen“.
 
-Damit gibt es folgende Warnungen:
-- **Server oder Internetanbindung ausgefallen:** Ping bleibt aus → Alarm nach spätestens 20 Minuten.
-- **Wetterdaten veraltet** (Warnungen, Messung oder Hauptprognose): sofortiger Alarm mit Nennung der Quelle, zusätzlich Push „Ausfall: …“ aus der App.
-- **Push-Zustellung gestört** (kein Gerät angemeldet oder alle Geräte wiederholt nicht erreichbar): sofortiger Alarm.
-- **Sicherung fehlgeschlagen oder ausgeblieben:** Alarm über den zweiten Check.
+Gemeldet wird:
+- **Server oder Internetanbindung ausgefallen:** Ping bleibt aus → Meldung nach spätestens 20 Minuten.
+- **Wetterdaten veraltet** (Warnungen, Messung oder Hauptprognose): sofortige Meldung mit Nennung der Quelle.
+- **Sicherung fehlgeschlagen oder ausgeblieben:** Meldung über den zweiten Check.
 
 ## Schritt 2 – Adresse festlegen (kostenlos)
 
@@ -90,7 +84,21 @@ Die **IPv4-Adresse** des neuen Servers aus der Hetzner-Übersicht kopieren und e
 
 Nach ca. 10 Minuten ist die App unter `https://<adresse>` erreichbar. Das HTTPS-Zertifikat holt sich der Server selbst.
 
-## Schritt 6 – App aufs Smartphone und Push aktivieren
+## Schritt 6 – Abnahme
+
+1. In der App unter *Menü → Datenquellen* prüfen, dass alle Quellen „aktuell“ sind (erste Abrufe dauern bis zu 30 Minuten).
+2. Auf healthchecks.io muss „Winterdienst“ nach einigen Minuten grün („up“) sein.
+3. Sicherung einmal von Hand auslösen: `bash /opt/winterdienst/deploy/backup.sh` (in der Hetzner-*Konsole*). Danach ist „Winterdienst Sicherung“ grün und im B2-Bucket liegt `winterdienst/taeglich/…db`.
+4. In der App unter *Einstellungen* einmal das Admin-Token eintragen, dann *Sicherung herunterladen* und die Datei am PC aufbewahren (gelegentlich wiederholen).
+5. Optional: **UptimeRobot** (kostenlos) mit einem HTTP-Monitor auf `https://<adresse>/healthz` (5 min). Er prüft zusätzlich die Erreichbarkeit von außen (HTTPS, Zertifikat).
+
+---
+
+## Später: Benachrichtigungen (optional)
+
+Der Code für Push, ntfy und Telegram ist vorhanden; ohne angemeldetes Gerät bzw. Kanal sendet die App einfach nichts und die Überwachung bleibt grün.
+
+**App aufs Smartphone und Push aktivieren**
 
 **iPhone/iPad (ab iOS 16.4):**
 1. `https://<adresse>` in **Safari** öffnen → *Teilen* → **Zum Home-Bildschirm**.
@@ -105,13 +113,7 @@ Weitere Geräte genauso anmelden. Ein Gerät abmelden: dort *Push hier abmelden*
 
 **Nachts zuverlässig:** In *Einstellungen → Fokus → Nicht stören* (iPhone) bzw. *Nicht stören → Apps* (Android) die Winterdienst-App als Ausnahme zulassen. Web-Apps können den Stumm-Modus nicht mit „kritischen Hinweisen“ durchbrechen. Die App-eigene Nachtruhe ist ab Werk aus; Orange und Rot werden immer sofort gesendet.
 
-## Schritt 7 – Abnahme
-
-1. In der App unter *Menü → Datenquellen* prüfen, dass alle Quellen „aktuell“ sind (erste Abrufe dauern bis zu 30 Minuten).
-2. Auf healthchecks.io muss „Winterdienst“ nach einigen Minuten grün („up“) sein.
-3. Sicherung einmal von Hand auslösen: `bash /opt/winterdienst/deploy/backup.sh` (in der Hetzner-*Konsole*). Danach ist „Winterdienst Sicherung“ grün und im B2-Bucket liegt `winterdienst/taeglich/…db`.
-4. *Einstellungen → Sicherung herunterladen* und die Datei einmal am PC aufbewahren (gelegentlich wiederholen).
-5. Optional: **UptimeRobot** (kostenlos) mit einem HTTP-Monitor auf `https://<adresse>/healthz` (5 min). Er prüft zusätzlich die Erreichbarkeit von außen (HTTPS, Zertifikat).
+**Handy-Alarm bei Serverausfall (ntfy):** App **ntfy** installieren; in healthchecks.io unter *Integrations* → **ntfy** (Server `https://ntfy.sh`, langes zufälliges Topic, Priorität bei „down“ **urgent**); dasselbe Topic in der App abonnieren und als Ausnahme von „Nicht stören“ zulassen.
 
 ---
 

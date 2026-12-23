@@ -338,12 +338,11 @@ export async function jobHealth() {
       return rows.length && rows.some((r) => !r.last_success || now - Date.parse(r.last_success) > staleAfter[s] * 60e3);
     });
     const problems = stale.map((s) => `Veraltete Daten: ${SOURCE_LABEL[s] || s}`);
-    // Zustellung prüfen: ohne erreichbaren Empfänger kämen Warnungen nirgends an
+    // Zustellung prüfen – nur wenn Push genutzt wird (Benachrichtigungen sind optional; ohne Geräte kein Alarm)
     const ch = channelsConfigured();
-    if (!ch.telegram && !ch.ntfy) {
-      const devices = ch.pushReady ? db.pushDevices() : [];
-      if (!devices.length) problems.push('Kein Gerät für Push angemeldet');
-      else if (devices.every((d) => d.fail_count >= 3)) problems.push('Push-Zustellung an alle Geräte gestört');
+    if (!ch.telegram && !ch.ntfy && ch.pushReady) {
+      const devices = db.pushDevices();
+      if (devices.length && devices.every((d) => d.fail_count >= 3)) problems.push('Push-Zustellung an alle Geräte gestört');
     }
     try { await fetchWithRetry(config.healthcheckPingUrl + (problems.length ? '/fail' : ''), { method: 'POST', body: problems.join('; ') || 'OK', retries: 1, timeoutMs: 10000 }); } catch { /* ignorieren */ }
   }
