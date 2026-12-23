@@ -6,6 +6,10 @@ APP=/opt/winterdienst
 SETTINGS=/root/winterdienst-settings.env
 cd "$APP"
 [ -f "$SETTINGS" ] && . "$SETTINGS"
+if [ -f "$SETTINGS" ] && grep -q "HIER-EINTRAGEN" "$SETTINGS"; then
+  echo "Nicht alle Einstellungen eingetragen: $(grep -o '^[A-Z0-9_]*=HIER-EINTRAGEN' "$SETTINGS" | cut -d= -f1 | tr '\n' ' ')" >&2
+  echo "Werte in $SETTINGS ergänzen, dann: bash $APP/deploy/install.sh" >&2; exit 1
+fi
 
 if [ ! -f .env ]; then
   : "${DOMAIN:?DOMAIN fehlt in $SETTINGS}"
