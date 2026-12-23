@@ -103,6 +103,9 @@ export function formatReport(r) {
   L.push(`<b>Erwarteter Gefahrenbeginn:</b> ${starts.length ? dayHm(starts[0]) : 'keiner (≥ Orange) im Zeitraum'}`);
   const basis = r.locations.find((l) => l.basis)?.basis;
   if (basis) L.push(`<b>Prognosegrundlage:</b> ${basis.independent} unabhängige Modellfamilie(n) – ${basis.rating}${basis.missing?.length ? ` (fehlend: ${basis.missing.join(', ')})` : ''}`);
+  if (!basis || basis.independent < 3 || r.locations.some((l) => l.missing || l.stale)) {
+    L.push(r.level === 'green' ? '⚠️ Keine Gefahr erkannt – bei eingeschränkter Datenbasis aber keine sichere Entwarnung.' : '⚠️ Eingeschränkte Datenbasis – Hinweise vor Ort bestätigen, Einsatz nicht allein darauf stützen.');
+  }
   const issues = [...new Set(r.locations.flatMap((l) => l.dataIssues || []))];
   if (issues.length) L.push(`<b>Datenlage:</b> ${escapeHtml(issues.slice(0, 3).join('; '))}`);
   if (r.prep.length) { L.push(''); L.push('<b>Mögliche Vorbereitung</b> (Hinweis, keine Anweisung):'); for (const p of r.prep) L.push(`   • ${escapeHtml(p)}`); }

@@ -328,10 +328,16 @@ export async function jobHealth() {
   await flushDeferred(settings);
   // Abend-/Morgenbericht zu den eingestellten Uhrzeiten (je Tag höchstens einmal)
   try { await runReports(settings); } catch (e) { log('[report]', e.message); }
-  // Externer Totmann-Schalter (z. B. healthchecks.io): meldet, wenn der ganze Server ausfällt
+  // Externer Totmann-Schalter (z. B. healthchecks.io), unabhängig vom eigenen Versand:
+  // bleibt der Ping aus, ist der Server ausgefallen; „/fail“ meldet veraltete Wetterdaten einer kritischen Quelle.
   if (config.healthcheckPingUrl) {
-    const allStale = CRITICAL.every((s) => db.listSourceStatus().filter((r) => r.source === s).every((r) => !r.last_success || now - Date.parse(r.last_success) > staleAfter[s] * 60e3));
-    try { await fetchWithRetry(config.healthcheckPingUrl + (allStale ? '/fail' : ''), { retries: 1, timeoutMs: 10000 }); } catch { /* ignorieren */ }
+    const activeIds = new Set(db.listLocations({ activeOnly: true }).map((l) => l.id));
+    const stale = CRITICAL.filter((s) => {
+      const rows = db.listSourceStatus().filter((r) => r.source === s && activeIds.has(r.location_id));
+      return rows.length && rows.some((r) => !r.last_success || now - Date.parse(r.last_success) > staleAfter[s] * 60e3);
+    });
+    const body = stale.length ? `Veraltete Daten: ${stale.map((s) => SOURCE_LABEL[s] || s).join(', ')}` : 'OK';
+    try { await fetchWithRetry(config.healthcheckPingUrl + (stale.length ? '/fail' : ''), { method: 'POST', body, retries: 1, timeoutMs: 10000 }); } catch { /* ignorieren */ }
   }
 }
 

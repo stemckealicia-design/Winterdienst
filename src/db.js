@@ -121,6 +121,18 @@ CREATE TABLE IF NOT EXISTS feedback (
   snapshot TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_feedback ON feedback(created_at);
+-- Push-Empfänger (Geräte). Endpunkte und Schlüssel verlassen den Server nie (keine API gibt sie aus).
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  label TEXT,
+  created_at TEXT NOT NULL,
+  last_ok TEXT,
+  last_error TEXT,
+  fail_count INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 export const DEFAULT_LOCATIONS = [
@@ -285,6 +297,28 @@ export function recentNews(hours = 72, limit = 100) {
 }
 export function updateNewsAi(id, { temporal, summary, regions }) {
   db.prepare('UPDATE news SET temporal = ?, summary = ?, regions = ?, ai = 1 WHERE id = ?').run(temporal, summary, JSON.stringify(regions), id);
+}
+
+// ---------- Push-Geräte ----------
+export function savePushSubscription({ endpoint, keys }, label) {
+  db.prepare(`INSERT INTO push_subscriptions (endpoint, p256dh, auth, label, created_at) VALUES (?,?,?,?,?)
+    ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label, fail_count = 0, last_error = NULL`)
+    .run(endpoint, keys.p256dh, keys.auth, label || null, nowIso());
+}
+export function listPushSubscriptions() {
+  return db.prepare('SELECT * FROM push_subscriptions ORDER BY id').all().map((r) => ({ ...r, keys: { p256dh: r.p256dh, auth: r.auth } }));
+}
+export function pushDevices() {
+  return db.prepare('SELECT id, label, created_at, last_ok, last_error, fail_count FROM push_subscriptions ORDER BY id').all();
+}
+export function hasPushSubscription(endpoint) { return !!db.prepare('SELECT 1 FROM push_subscriptions WHERE endpoint = ?').get(endpoint); }
+export function deletePushSubscription({ id, endpoint }) {
+  if (id) db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(id);
+  else db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+}
+export function markPush(id, ok, error) {
+  if (ok) db.prepare('UPDATE push_subscriptions SET last_ok = ?, last_error = NULL, fail_count = 0 WHERE id = ?').run(nowIso(), id);
+  else db.prepare('UPDATE push_subscriptions SET last_error = ?, fail_count = fail_count + 1 WHERE id = ?').run(String(error || '').slice(0, 300), id);
 }
 
 // ---------- Benachrichtigungen ----------

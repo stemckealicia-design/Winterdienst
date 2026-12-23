@@ -1,4 +1,5 @@
-# Domain anpassen. Caddy besorgt automatisch ein HTTPS-Zertifikat (Let's Encrypt).
-winterdienst.example.de {
+# Die Domain kommt aus DOMAIN in .env. Caddy besorgt und erneuert das HTTPS-Zertifikat automatisch (Let's Encrypt).
+{$DOMAIN} {
+  encode gzip
   reverse_proxy winterdienst:8080
 }

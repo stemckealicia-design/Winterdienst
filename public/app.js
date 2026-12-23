@@ -61,6 +61,13 @@ function header() {
 function route() {
   let v = location.hash.slice(1) || 'wetter';
   v = ALIAS[v] || v;
+  // Link aus einer Benachrichtigung: #loc-<id> öffnet das Wetter dieses Gebiets
+  const m = v.match(/^loc-(\d+)$/);
+  if (m) {
+    v = 'wetter'; history.replaceState(null, '', '#wetter');
+    const id = Number(m[1]);
+    if (S.ov) { if (id !== S.sel && act().some((l) => l.id === id)) selectLoc(id); } else S.sel = id;
+  }
   closeSheet();
   S.view = [...MAIN, ...TECH].includes(v) ? v : 'wetter';
   $$('.tab').forEach((a) => {
@@ -187,6 +194,19 @@ function skyFor(ns, main) {
 // Anzeigestufe: höchste aus Ortsbewertung und Hauptgefahr; unklar bleibt unklar
 const shownLevel = (st, main) => (main && !st.unclear && LI(main.level) > LI(st.lv) ? main.level : st.lv);
 
+// Belastbarkeit der Empfehlung: Messung und amtliche DWD-Warnung gelten als belastbar, sonst die Modellsicherheit
+// der Hauptgefahr – begrenzt durch die Zahl unabhängiger Prognosequellen. Veraltete oder lückenhafte Daten = unklar.
+function certainty(st, main) {
+  const a = st.a;
+  if (st.unclear || S.err || (a && Date.now() - Date.parse(a.createdAt) > 45 * 60e3)) return 'unklar';
+  const indep = a?.basis?.independent ?? 0;
+  const byBasis = indep >= 3 ? 'hoch' : indep === 2 ? 'mittel' : 'niedrig';
+  if (!main) return byBasis;
+  if (main.measured || main.kind === 'official' || main.official) return 'hoch';
+  const c = main.full?.confidence || 'niedrig';
+  return ['hoch', 'mittel', 'niedrig'].indexOf(c) < ['hoch', 'mittel', 'niedrig'].indexOf(byBasis) ? byBasis : c;
+}
+
 // ------------------------------------------------------------------ Bereich: Wetter
 function heroHTML(st, main) {
   const { loc, a } = st;
@@ -214,6 +234,12 @@ function heroHTML(st, main) {
       sub.push(`DWD warnt amtlich ${oe ? `bis ${untilText(main.official.end)}` : 'ohne Endzeit'}${oe && oe < Date.parse(main.end) - H ? ' – danach gilt keine Entwarnung' : ''}.`);
     } else if (main.kind === 'official') sub.push('Amtliche Warnung des DWD.');
     if (st.unclear) sub.push('Datenlage unvollständig – die Einstufung kann zu niedrig sein.');
+  } else if (certainty(st, null) !== 'hoch') {
+    const n = a?.basis?.independent ?? 0;
+    title = 'Keine Glätte erkennbar'; win = `Bis ${partText(Date.now() + 48 * H)}`;
+    sub.push(`Prognose aus ${n === 1 ? 'nur einer unabhängigen Quelle' : `${n} unabhängigen Quellen`} – keine sichere Entwarnung. Straßenzustand weiter im Blick behalten.`);
+    const nx = a?.next;
+    if (nx) sub.push(`Beobachten: ${nx.label || HZ[nx.hazard]} ${when(nx.start)}.`);
   } else {
     title = 'Keine Glätte erwartet'; win = `Bis ${partText(Date.now() + 48 * H)}`;
     sub.push('Verlässlich für 48 Stunden, danach unsicherer.');
@@ -231,14 +257,24 @@ function heroHTML(st, main) {
   const aff = R.affected.filter((l) => LI(l.level) >= Math.max(1, LI(lv) - 1));
   const where = aff.length && aff.length === R.list.length ? `Alle ${R.list.length} Einsatzgebiete`
     : aff.length ? `${aff.slice(0, 3).map((l) => l.name).join(', ')}${aff.length > 3 ? ` +${aff.length - 3}` : ''}` : '';
-  const ACT = {
-    red: [started ? 'Jetzt streuen' : `Einsatz ${dayWord(startMs) ? `${dayWord(startMs)} ` : ''}ab ${clock(startMs)}`, 'truck'],
+  const cert = certainty(st, main);
+  const at = `${dayWord(startMs) ? `${dayWord(startMs)} ` : ''}ab ${clock(startMs)}`;
+  const RED = {
+    hoch: started ? 'Jetzt streuen' : `Einsatz ${at}`,
+    mittel: started ? 'Streuen wahrscheinlich nötig' : `Einsatz ${at} wahrscheinlich`,
+    niedrig: started ? 'Glätte möglich – vor Ort prüfen' : `Einsatz ${at} möglich`,
+  };
+  const ACT = cert === 'unklar' ? ['Lage vor Ort prüfen', 'alert'] : {
+    red: [RED[cert], 'truck'],
     orange: ['Bereitschaft prüfen', 'truck'],
     yellow: ['Beobachten', 'eye'],
-    green: ['Derzeit kein Einsatz nötig', 'shield'],
+    green: [cert === 'hoch' ? 'Derzeit kein Einsatz nötig' : 'Kein Einsatz erkennbar', 'shield'],
     none: ['Lage vor Ort prüfen', 'alert'],
   }[lv];
-  const actSub = lv === 'green' ? `Überwachung läuft · ${R.list.length} Gebiete` : lv === 'none' ? 'Automatische Bewertung unvollständig' : where || loc?.name || '';
+  const certNote = cert === 'unklar' ? (lv === 'none' ? 'Automatische Bewertung unvollständig' : 'Daten veraltet oder lückenhaft – Einstufung unsicher')
+    : lv === 'green' ? (cert === 'hoch' ? '' : 'Datenbasis eingeschränkt – keine sichere Entwarnung')
+      : cert === 'niedrig' ? 'Prognose unsicher – vor Ort bestätigen' : cert === 'mittel' ? 'Prognosesicherheit mittel' : '';
+  const actSub = [lv === 'green' ? `Überwachung läuft · ${R.list.length} Gebiete` : lv === 'none' ? '' : where || loc?.name || '', certNote].filter(Boolean).join(' · ');
   const chg = recentChange(loc?.id);
 
   return `<section class="hero ${sky.cls} lv lv-${lv}" aria-label="Aktuelle Lage ${esc(loc?.name || '')}">

@@ -1,7 +1,30 @@
-// Versandkanäle. Telegram = primärer Kanal (kostenlos, zuverlässig, Server-Push, auch bei geschlossener App).
-// ntfy = optionaler Zweitkanal mit Prioritätsstufen (Android: "max" kann Nicht-Stören umgehen, wenn erlaubt).
+// Versandkanäle. Web Push = Hauptkanal: direkt an die installierte App, auch wenn sie geschlossen ist (kostenlos).
+// Telegram und ntfy sind optionale Zusatzkanäle.
 import { config } from '../config.js';
 import { fetchWithRetry } from '../http.js';
+import * as db from '../db.js';
+import { sendPush } from './webpush.js';
+
+export const pushEnabled = () => !!(config.vapidPublicKey && config.vapidPrivateKey);
+
+// An alle angemeldeten Geräte. Abgemeldete Geräte (404/410) werden entfernt.
+export async function sendPushAll({ title, body, level = 'yellow', url = '/', tag }) {
+  if (!pushEnabled()) return { skipped: true };
+  const subs = db.listPushSubscriptions();
+  if (!subs.length) return { skipped: true };
+  const payload = JSON.stringify({ title: String(title).slice(0, 120), body: String(body).slice(0, 1500), level, url, tag: tag || `wd-${level}`, ts: Date.now() });
+  const vapid = { publicKey: config.vapidPublicKey, privateKey: config.vapidPrivateKey, subject: config.vapidSubject };
+  const urgent = ['orange', 'red'].includes(level);
+  let sent = 0; const errors = [];
+  await Promise.all(subs.map(async (s) => {
+    const r = await sendPush(s, payload, vapid, { urgency: urgent ? 'high' : 'normal', ttl: urgent ? 6 * 3600 : 24 * 3600 });
+    if (r.ok) { sent++; db.markPush(s.id, true); return; }
+    if (r.gone) { db.deletePushSubscription({ id: s.id }); return; }
+    db.markPush(s.id, false, r.error); errors.push(`${s.label || `Gerät ${s.id}`}: ${r.error}`);
+  }));
+  if (!sent) throw new Error(errors.join('; ') || 'kein Gerät erreichbar');
+  return { sent, errors };
+}
 
 const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -34,7 +57,9 @@ export async function sendNtfy(title, text, { level = 'yellow', click } = {}) {
 }
 
 export function channelsConfigured() {
+  let devices = 0; try { devices = pushEnabled() ? db.pushDevices().length : 0; } catch { /* DB noch nicht offen */ }
   return {
+    push: pushEnabled() && devices > 0, pushReady: pushEnabled(), pushDevices: devices,
     telegram: !!(config.telegramToken && config.telegramChatIds.length),
     ntfy: !!config.ntfyUrl,
   };

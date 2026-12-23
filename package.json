@@ -13,7 +13,8 @@
     "demo": "node --disable-warning=ExperimentalWarning scripts/demo.js",
     "check-sources": "node --disable-warning=ExperimentalWarning scripts/check-sources.js",
     "map:fetch": "node scripts/fetch-map.mjs",
-    "map:style": "node scripts/build-map-style.mjs"
+    "map:style": "node scripts/build-map-style.mjs",
+    "push:keys": "node scripts/push-keys.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",

@@ -6,7 +6,7 @@ Schlanke, selbst gehostete Webanwendung für einen gewerblichen Winterdienst (Sc
 - Sie überwacht rund um die Uhr Wettermodelle, amtliche DWD-Warnungen, Messwerte, Radar und regionale Nachrichten.
 - Sie bewertet die Glätte- und Schneelage je Einsatzgebiet nach festen Regeln.
 - Sie erkennt Prognoseänderungen.
-- Sie benachrichtigt per **Telegram**, auch wenn das Dashboard geschlossen ist.
+- Sie benachrichtigt per **Push direkt auf das Smartphone** (iOS und Android), auch wenn die App geschlossen ist. Telegram ist nicht nötig.
 
 > **Entscheidungshilfe – kein Ersatz für Kontrollen vor Ort oder professionelle Einsatzentscheidungen.**
 
@@ -21,7 +21,7 @@ Schlanke, selbst gehostete Webanwendung für einen gewerblichen Winterdienst (Sc
 | Amtliche Warnungen | DWD-GeoServer-WFS auf Gemeindeebene (alle 5 min). Bright Sky (DWD-CAP) springt automatisch ein, wenn das WFS ausfällt |
 | Risikoengine | Regelbasiert und nachvollziehbar. Erkennt Schneefall, Eisregen, überfrierende Nässe, Reifglätte, Bodenfrost, Wiedergefrieren, Temperatursturz und Nulldurchgänge. Jede Stufe ist begründet und nennt Modellübereinstimmung und Sicherheit |
 | Änderungserkennung | Jede Bewertung wird gespeichert und mit der vorherigen verglichen. Erkannt werden: neu, Verschärfung, früherer Beginn, mehr Schnee, kälter, Wechsel Regen → Schnee/Eisregen, kurzfristiger Niederschlag, neue oder aufgehobene amtliche Warnungen, Entwarnung |
-| Benachrichtigung | Telegram, optional zusätzlich ntfy. Schwellen einstellbar, Duplikatschutz, Bündelung, Ausfallmeldungen. Nachtruhe individuell einstellbar und **standardmäßig aus**; Orange, Rot und Verschiebungen des Einsatzzeitpunkts gehen immer sofort raus |
+| Benachrichtigung | Web Push an die installierte App (iOS ab 16.4, Android, Desktop), optional zusätzlich Telegram oder ntfy. Testnachricht in den Einstellungen. Schwellen einstellbar, Duplikatschutz, Bündelung, Ausfallmeldungen. Nachtruhe individuell einstellbar und **standardmäßig aus**; Orange, Rot und Verschiebungen des Einsatzzeitpunkts gehen immer sofort raus |
 | Lageberichte | Täglicher Abendbericht (Standard 17:00) und optionaler Morgenbericht (04:00), Zeiten einstellbar: Wetter, Gefahren, Beginn, Unsicherheit, Meldungen, mögliche Vorbereitung |
 | Prognosequalität | Rückmeldung zu vergangenen Warnungen (eingetreten, nicht eingetreten, früher, später, nicht erkannt), Auswertung und CSV-Export. Schwellen werden dadurch **nicht** automatisch verändert |
 | Dashboard | PWA ohne externe Ressourcen, dunkel und hell, mobil zuerst. Fünf Bereiche: **Wetter** (Temperatur, Gefahr als Überschrift mit Zeitfenster, Handlungsempfehlung, Stundenverlauf mit 0-°C-Linie, Einsatzgebiete), **Prognose** (24/48-h-Zeitleiste, Gefahren mit Begründung, sieben Tage, Modellvergleich auf Wunsch), **Radar** (Vollbild-Karte mit Straßen und Orten, Radarfilm mit Vorhersage, Zugrichtung, amtliche Warngebiete, Ebenenwahl), **Lagebild** (Meldungen), **Warnungen** (amtlich und eigene Bewertung). Verlauf, Datenquellen und Einstellungen liegen im Menü oben rechts |
@@ -67,24 +67,34 @@ Die Regeln werden stündlich je Modellfamilie geprüft.
 - Amtliche Warnungen werden nur nach einem **erfolgreichen** Abruf als beendet markiert.
 - Fehlen Modelldaten, werden die letzten Gefahren übernommen und gekennzeichnet.
 - Veraltete oder fehlende Quellen erscheinen im Dashboard als deutlicher Hinweis.
-- Fällt eine kritische Quelle aus (Warnungen, Modelle, Messung), kommt eine Telegram-Meldung „Ausfall: …“ und nach der Behebung „Wiederhergestellt“.
+- Fällt eine kritische Quelle aus (Warnungen, Modelle, Messung), kommt eine Push-Meldung „Ausfall: …“ und nach der Behebung „Wiederhergestellt“.
+- **Handlungsempfehlungen richten sich nach der tatsächlichen Prognosesicherheit.** Messung und amtliche DWD-Warnung gelten als belastbar. Sonst zählen die Modellsicherheit und die Zahl unabhängiger Quellen:
+
+  | Lage | hohe Sicherheit | mittlere | niedrige (z. B. nur eine unabhängige Quelle) | Daten veraltet/lückenhaft |
+  |---|---|---|---|---|
+  | Rot | „Jetzt streuen“ / „Einsatz ab …“ | „… wahrscheinlich“ | „Einsatz ab … möglich – vor Ort bestätigen“ | „Lage vor Ort prüfen“ |
+  | Grün | „Derzeit kein Einsatz nötig“ | „Kein Einsatz erkennbar – keine sichere Entwarnung“ | ebenso | „Lage vor Ort prüfen“ |
+
+  Benachrichtigungen und Lageberichte tragen denselben Hinweis. Im kostenlosen Basisbetrieb gibt es deshalb nie eine „sichere“ Entwarnung.
 
 ---
 
 ## Benachrichtigungen
 
-### Kanalvergleich
+### Kanäle
 
-| Kanal | Aufwand | Zuverlässigkeit | Kosten | Nachts / Nicht stören |
+| Kanal | Einrichtung | Zuverlässigkeit | Kosten | Nachts / Nicht stören |
 |---|---|---|---|---|
-| **Telegram-Bot** ✅ | gering (Bot anlegen, Chat-ID) | hoch, echter Server-Push, App muss nicht offen sein | 0 € | Chat kann als Ausnahme von „Nicht stören“ freigegeben werden (Android und iOS) |
-| ntfy (optional) | gering | hoch | 0 € (ntfy.sh) oder selbst gehostet | Android: Priorität „max“ kann „Nicht stören“ umgehen, wenn erlaubt |
-| Web-Push | mittel bis hoch (VAPID, Service Worker; iOS nur als installierte PWA) | mittel (Browser/OS beenden Push teils) | 0 € | eingeschränkt |
-| E-Mail | mittel (SMTP-Anbieter, Spamfilter) | mittel, Verzögerungen möglich | 0–10 €/Monat | ungeeignet für Nachtalarm |
+| **Web Push an die App** ✅ | Server: automatisch (VAPID-Schlüssel). Gerät: App öffnen → Einstellungen → „Push auf diesem Gerät aktivieren“ | hoch: Zustellung über Apple, Google bzw. Mozilla, App muss nicht offen sein | 0 € | App in „Nicht stören“/Fokus als Ausnahme zulassen |
+| Telegram (optional) | Bot anlegen, Chat-ID | hoch | 0 € | Chat als Ausnahme zulassen |
+| ntfy (optional) | Topic anlegen | hoch | 0 € | Android: Priorität „max“ kann „Nicht stören“ umgehen |
 
-**Entscheidung:** In V1 ist Telegram der primäre Kanal, ntfy ein optionaler Zweitkanal.
+**Entscheidung:** Web Push ist der Hauptkanal; Telegram und ntfy sind nicht erforderlich.
 
-> ⚠️ **Wichtig:** Gewöhnliche Push-Benachrichtigungen können durch „Nicht stören“, Fokus-Modi, Energiesparfunktionen oder stummgeschaltete Chats unterdrückt werden. Für nächtliche Rot-Warnungen den Telegram-Chat mit dem Bot in den Geräteeinstellungen als **Ausnahme** zulassen, mit eigenem, lautem Ton. iOS erlaubt für Telegram keine „kritischen Hinweise“. Wer zuverlässig geweckt werden muss, nutzt zusätzlich ntfy auf Android mit Priorität „max“.
+- **iPhone/iPad:** Push funktioniert ab iOS 16.4 nur für die **zum Home-Bildschirm hinzugefügte** App (Safari → Teilen → „Zum Home-Bildschirm“) und nur über HTTPS.
+- **Android:** Chrome, Edge oder Firefox; „App installieren“ wird empfohlen, ist aber nicht zwingend.
+- Ein Gerät wird nur mit dem Admin-Token angemeldet. Abgemeldete oder ungültige Geräte entfernt der Server selbst.
+- ⚠️ „Nicht stören“, Fokus-Modi und Energiesparfunktionen können Mitteilungen unterdrücken. Für nächtliche Warnungen die App als **Ausnahme** zulassen. Web-Apps dürfen auf iOS keine „kritischen Hinweise“ auslösen, die den Stumm-Modus durchbrechen.
 
 ### Wann wird gemeldet? (Standard, im Dashboard einstellbar)
 - Neue Gefahr, Verschärfung, früherer Beginn (≥ 2 h), mehr Schnee (≥ 1 cm) ab **Orange**. Schnee, Eisregen und überfrierende Nässe auch schon bei **Gelb**.
@@ -107,13 +117,10 @@ Jede Nachricht enthält:
 
 ## Einrichtung
 
-Ausführliche Anleitung mit Hosting-Empfehlung, Telegram und Ausfallüberwachung: [`docs/deployment.md`](docs/deployment.md). Kurzfassung:
+Ausführliche Schritt-für-Schritt-Anleitung (Hosting, Domain, Push, Ausfallüberwachung): [`docs/deployment.md`](docs/deployment.md). Die Ersteinrichtung eines Servers erledigt [`deploy/cloud-init.yaml`](deploy/cloud-init.yaml) automatisch. Kurzfassung für eine manuelle Einrichtung:
 
-### 1. Telegram-Bot anlegen (5 Minuten)
-1. In Telegram **@BotFather** öffnen → `/newbot` → Namen vergeben. Den **Token** notieren.
-2. Dem neuen Bot eine beliebige Nachricht schreiben.
-3. `https://api.telegram.org/bot<TOKEN>/getUpdates` im Browser öffnen. Unter `"chat":{"id":…}` steht die **Chat-ID**.
-   - Für eine Gruppe: den Bot zur Gruppe hinzufügen. Die Chat-ID ist dann negativ.
+### 1. Push-Schlüssel erzeugen
+`npm run push:keys` und die beiden Zeilen in `.env` eintragen (oder automatisch durch `deploy/install.sh`).
 
 ### 2. Server (empfohlen: kleiner VPS mit Docker)
 ```bash
@@ -142,7 +149,8 @@ docker compose exec winterdienst npm run map:fetch    # ohne Docker: npm run map
 |---|---|
 | `BASE_URL` | öffentliche Adresse, wird in Nachrichten verlinkt |
 | `ADMIN_TOKEN` | ≥ 16 Zeichen, schützt Verwaltung und Einstellungen (`openssl rand -hex 24`) |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS` | Benachrichtigung |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Push an die App (`npm run push:keys`) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS` | optional: Telegram |
 | `DASHBOARD_PASSWORD` | **empfohlen**: HTTP-Basic-Auth für das ganze Dashboard |
 | `HTTP_USER_AGENT` | empfohlen: Kennung mit Kontakt für MET Norway |
 | `OPEN_METEO_API_KEY` | optional: Multi-Modell-Vergleich (gewerblich nur mit Abo zulässig) |
@@ -151,9 +159,9 @@ docker compose exec winterdienst npm run map:fetch    # ohne Docker: npm run map
 ### 4. Totmann-Schalter (Ausfall des ganzen Servers)
 Fällt der Server komplett aus, kann er selbst nichts mehr melden. Deshalb:
 1. Kostenlosen Check bei z. B. **healthchecks.io** anlegen (Periode 5 min, Karenz 15 min). Die Ping-URL als `HEALTHCHECK_PING_URL` eintragen.
-2. Die Benachrichtigung von healthchecks.io auf Telegram oder E-Mail stellen.
+2. Die Benachrichtigung von healthchecks.io auf E-Mail (oder die healthchecks.io-App) stellen – unabhängig vom eigenen Server.
 
-Die App pingt alle 5 Minuten. Liefert keine kritische Quelle mehr Daten, sendet sie einen `/fail`-Ping. Alternativ kann ein Uptime-Monitor `GET /healthz` abfragen: Er antwortet mit 200 bzw. 503, wenn Warnungen oder Modelle veraltet sind.
+Die App pingt alle 5 Minuten. Sind Daten einer kritischen Quelle (Warnungen, Messung, Hauptprognose) veraltet, sendet sie einen `/fail`-Ping mit der betroffenen Quelle. Alternativ kann ein Uptime-Monitor `GET /healthz` abfragen: Er antwortet mit 200 bzw. 503, wenn Warnungen oder Modelle veraltet sind.
 
 ### 5. Orte verwalten
 - Im Dashboard unter **Einstellungen** einmalig das Admin-Token eingeben. Es wird nur lokal im Browser gespeichert.
@@ -169,10 +177,10 @@ Die App pingt alle 5 Minuten. Liefert keine kritische Quelle mehr Daten, sendet 
 
 | Posten | Anbieter (Beispiel) | Kosten |
 |---|---|---|
-| Server | Hetzner Cloud CX23 (Empfehlung) oder vorhandener Raspberry Pi bzw. NAS mit Docker | ca. 6 €/Monat (Pi: Strom ca. 1 €/Monat) |
-| Domain + HTTPS | beliebiger Registrar; Zertifikat automatisch über Caddy/Let's Encrypt | ca. 1 €/Monat (optional) |
+| Server | Hetzner Cloud CX23 (Empfehlung) oder vorhandener Raspberry Pi bzw. NAS mit Docker | ca. 6 € netto (ca. 7,10 € brutto)/Monat – Preis vor Buchung prüfen |
+| Adresse + HTTPS | kostenloser DuckDNS-Name oder eigene Domain; Zertifikat automatisch über Caddy/Let's Encrypt | 0 € bzw. ca. 1 €/Monat |
 | DWD (WFS, MOSMIX, Bright Sky), MET Norway | Open Data | 0 € |
-| Telegram, healthchecks.io, UptimeRobot | kostenlose Pläne | 0 € |
+| Web Push, healthchecks.io, UptimeRobot | kostenlos | 0 € |
 | **Summe Basisbetrieb** | | **ca. 6–7 €/Monat** |
 | Optional: Open-Meteo-API-Abo | Multi-Modell-Vergleich | laut Anbieter ab ca. 29 €/Monat – vor Abschluss prüfen |
 | Optional: KI-Auswertung der Meldungen | Anthropic Claude API, ein gebündelter Aufruf nur bei neuen relevanten Meldungen | im Winter etwa 3–10 €/Monat |
@@ -225,11 +233,12 @@ src/
   report.js          Lageberichte (Abend/Morgen)
   engine/risk.js     Risikoengine
   engine/changes.js  Änderungserkennung
-  notify/            Kanäle (Telegram, ntfy) und Meldelogik
+  notify/            Kanäle (Web Push, Telegram, ntfy) und Meldelogik
 public/              Dashboard (PWA): app.js steuert; js/ wx (Texte, Icons), radar (MapLibre), tech (Verlauf, Quellen, Einstellungen), timeline, models, map (Ersatzkarte), util
   vendor/            MapLibre GL und PMTiles (BSD-3), lokal ausgeliefert
   map/               Kartenstile und Schriften (Noto Sans, OFL)
-scripts/             demo, check-sources, map:fetch (Kartendaten), map:style (Kartenstil erzeugen)
+scripts/             demo, check-sources, map:fetch (Kartendaten), map:style (Kartenstil), push:keys (VAPID), backup
+deploy/              cloud-init.yaml (Ersteinrichtung), install.sh, update.sh
 docs/                Quellenmatrix, Deployment, Straßenwetter, Produktivprüfung
 test/                Tests
 ```

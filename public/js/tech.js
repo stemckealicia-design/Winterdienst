@@ -144,8 +144,9 @@ export function vSettings() {
         <div class="form"><label class="f">Admin-Token (nur in diesem Browser gespeichert)<input type="password" id="tok" value="${esc(adminToken())}" autocomplete="off"></label>
         <div><button class="btn" id="tok-save" type="button">Speichern</button> <span class="msg" id="tok-msg"></span></div></div></div>
       <div class="c6"><div class="sec-head"><h2>Zustellung</h2></div>
-        <dl class="kv"><dt>Telegram</dt><dd>${o.channels.telegram ? 'eingerichtet' : '<b>nicht eingerichtet</b>'}</dd><dt>ntfy</dt><dd>${o.channels.ntfy ? 'eingerichtet' : 'nicht eingerichtet'}</dd><dt>KI-Auswertung Meldungen</dt><dd>${o.ai ? 'aktiv' : 'aus'}</dd></dl>
-        <p class="note">Empfänger und Zugangsdaten liegen ausschließlich serverseitig in Umgebungsvariablen. Damit nächtliche Warnungen ankommen, den Telegram-Chat im „Nicht stören“-Modus des Telefons als Ausnahme zulassen.</p>
+        <dl class="kv"><dt>Push an die App</dt><dd>${o.channels.pushReady ? `${o.channels.pushDevices || 0} Gerät${o.channels.pushDevices === 1 ? '' : 'e'} angemeldet` : '<b>auf dem Server nicht eingerichtet</b>'}</dd><dt>Dieses Gerät</dt><dd id="p-state">wird geprüft …</dd><dt>Telegram</dt><dd>${o.channels.telegram ? 'eingerichtet' : 'nicht genutzt'}</dd><dt>ntfy</dt><dd>${o.channels.ntfy ? 'eingerichtet' : 'nicht genutzt'}</dd><dt>KI-Auswertung Meldungen</dt><dd>${o.ai ? 'aktiv' : 'aus'}</dd></dl>
+        <div class="btns" style="display:flex;gap:8px;margin:10px 0"><button class="btn primary" id="p-on" type="button" hidden>Push auf diesem Gerät aktivieren</button><button class="btn ghost" id="p-off" type="button" hidden>Push hier abmelden</button></div>
+        <p class="note" id="p-hint">Warnungen kommen als Mitteilung direkt aufs Gerät, auch wenn die App geschlossen ist. iPhone/iPad (ab iOS 16.4): die Seite zuerst in Safari über „Teilen → Zum Home-Bildschirm“ hinzufügen und die App von dort öffnen. Damit nächtliche Warnungen ankommen, die App in „Nicht stören“ bzw. im Fokus-Modus als Ausnahme zulassen.</p>
         <div><button class="btn" id="t-send" type="button">Testnachricht senden</button> <span class="msg" id="t-msg"></span></div></div>
     </div></div>
     <div class="sec"><div class="sec-head"><h2>Einsatzgebiete</h2><span class="mute">per Name, Postleitzahl oder Koordinaten</span></div>
@@ -180,7 +181,9 @@ export function vSettings() {
   </div>`;
   const msg = (id, text, kind) => { const m = $(id, el); m.textContent = text; m.className = `msg ${kind || ''}`; };
   $('#tok-save', el).onclick = () => { try { localStorage.setItem('wd-admin-token', $('#tok', el).value.trim()); msg('#tok-msg', 'Gespeichert.', 'ok'); } catch { msg('#tok-msg', 'Speichern nicht möglich.', 'err'); } };
-  $('#t-send', el).onclick = async () => { try { const r = await api('/api/admin/test-notification', { method: 'POST' }); msg('#t-msg', r.status === 'sent' ? 'Testnachricht gesendet.' : `Status: ${r.status}`, r.status === 'sent' ? 'ok' : 'err'); } catch (e) { msg('#t-msg', e.message, 'err'); } };
+  const TS = { sent: 'Testnachricht gesendet – sie sollte in wenigen Sekunden erscheinen.', no_channel: 'Kein Empfänger: zuerst Push auf einem Gerät aktivieren.', failed: 'Versand fehlgeschlagen – Details unter Verlauf.' };
+  $('#t-send', el).onclick = async () => { try { const r = await api('/api/admin/test-notification', { method: 'POST' }); msg('#t-msg', TS[r.status] || `Status: ${r.status}`, r.status === 'sent' ? 'ok' : 'err'); } catch (e) { msg('#t-msg', e.message, 'err'); } };
+  setupPush(el, o, msg);
   $('#q-go', el).onclick = async () => {
     try {
       const r = await api(`/api/admin/geocode?q=${encodeURIComponent($('#q', el).value)}`);
@@ -216,4 +219,52 @@ export function vSettings() {
   };
   $('#r-prev', el).onclick = () => report(false);
   $('#r-send', el).onclick = () => report(true);
+}
+
+// ------------------------------------------------------------------ Push auf diesem Gerät
+const deviceLabel = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad|Macintosh.*Mobile/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows-PC' : 'Gerät'; };
+const b64ToBytes = (s) => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+async function setupPush(el, o, msg) {
+  const st = $('#p-state', el); const on = $('#p-on', el); const off = $('#p-off', el);
+  const show = (text, { canOn = false, canOff = false } = {}) => { st.textContent = text; on.hidden = !canOn; off.hidden = !canOff; };
+  const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  if (!o.channels.pushReady) return show('nicht möglich – Server ohne Push-Schlüssel');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return show(ios && !standalone ? 'erst als Home-Bildschirm-App möglich (Safari → Teilen → Zum Home-Bildschirm)' : 'dieser Browser unterstützt keine Push-Mitteilungen');
+  }
+  if (Notification.permission === 'denied') return show('Mitteilungen sind blockiert – in den Geräte- bzw. Browser-Einstellungen erlauben');
+  const reg = await navigator.serviceWorker.ready;
+  const refresh = async () => {
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return show('nicht angemeldet', { canOn: true });
+    try {
+      const r = await api('/api/admin/push/status', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) });
+      return r.registered ? show('angemeldet – erhält Warnungen', { canOff: true }) : show('nicht beim Server angemeldet', { canOn: true });
+    } catch { return show('Status unbekannt (Admin-Token eingetragen?)', { canOn: true }); }
+  };
+  on.onclick = async () => {
+    try {
+      if (!localStorage.getItem('wd-admin-token')) throw new Error('Zuerst oben das Admin-Token eintragen und speichern.');
+      if (await Notification.requestPermission() !== 'granted') throw new Error('Mitteilungen wurden nicht erlaubt.');
+      const { publicKey } = await api('/api/push/key');
+      if (!publicKey) throw new Error('Push ist auf dem Server nicht eingerichtet.');
+      let sub = await reg.pushManager.getSubscription();
+      const key = sub?.options?.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+      if (sub && key && key.join() !== b64ToBytes(publicKey).join()) { await sub.unsubscribe(); sub = null; } // Serverschlüssel gewechselt
+      sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+      await api('/api/admin/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON(), label: deviceLabel() }) });
+      msg('#t-msg', 'Push aktiviert. Jetzt „Testnachricht senden“ drücken.', 'ok');
+    } catch (e) { msg('#t-msg', e.message, 'err'); }
+    refresh();
+  };
+  off.onclick = async () => {
+    try {
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await api('/api/admin/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {}); await sub.unsubscribe(); }
+      msg('#t-msg', 'Dieses Gerät erhält keine Push-Mitteilungen mehr.', 'ok');
+    } catch (e) { msg('#t-msg', e.message, 'err'); }
+    refresh();
+  };
+  refresh();
 }

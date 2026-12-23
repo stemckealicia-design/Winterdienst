@@ -1,83 +1,126 @@
-# Deployment – Schritt für Schritt
+# Inbetriebnahme – Schritt für Schritt
 
-Ziel: ein dauerhaft laufender Node.js-Dienst mit persistenter SQLite-Datei, HTTPS, Telegram-Benachrichtigung und einer externen Ausfallüberwachung. Einfach, günstig und wartungsarm.
+Ziel: eine dauerhaft erreichbare App mit echten Wetterdaten, Push-Benachrichtigungen aufs Smartphone und einer vom Server unabhängigen Ausfallüberwachung. Günstig, zuverlässig und wartungsarm.
 
-> **Es werden keine kostenpflichtigen Buchungen ohne ausdrückliche Zustimmung vorgenommen.** Alle Preise unten sind Richtwerte (Stand der Recherche) und vor einer Buchung beim Anbieter zu prüfen.
+> **Es werden keine kostenpflichtigen Buchungen ohne ausdrückliche Zustimmung vorgenommen.** Preise sind Richtwerte (Stand Dezember 2026) und vor einer Buchung beim Anbieter zu prüfen.
 
-## 1. Empfehlung
+## Überblick
 
-| Option | Kosten/Monat (ca.) | Aufwand | Bewertung |
-|---|---|---|---|
-| **Hetzner Cloud CX23** (2 vCPU, 4 GB, 40 GB) + Docker Compose + Caddy | 5,49 € + 0,50 € IPv4 ≈ **6 €** | einmalig ca. 45 min, danach `apt upgrade` gelegentlich | **Empfehlung**: Server in Deutschland, volle Kontrolle, SQLite einfach auf lokaler Platte, feste Kosten |
-| **Railway** (Hobby-Plan) | 5 $ inkl. 5 $ Nutzung; Volume 0,15 $/GB | ca. 15 min, kein Serverbetrieb | gut, wenn kein eigener Server gewünscht ist. Volume wird als root eingehängt: Variable `RAILWAY_RUN_UID=0` setzen (sonst Schreibfehler, da das Image als Benutzer `node` läuft) |
-| Fly.io (shared-cpu-1x, 256 MB) + Volume | ca. 2–3 $ | mittel (CLI, fly.toml) | möglich, Abrechnung nutzungsabhängig |
-| Render (Starter + Disk) | ca. 7 $ + 0,25 $/GB | gering | teurer, Disk nur bei bezahlten Instanzen |
+| Baustein | Anbieter | Kosten |
+|---|---|---|
+| Server (läuft rund um die Uhr, ruft Daten ab, versendet Push) | **Hetzner Cloud CX23** (2 vCPU, 4 GB RAM, 40 GB, Standort Deutschland) | ca. 5,49 € + 0,50 € IPv4 = **ca. 6 € netto (ca. 7,10 € brutto) im Monat**, stundengenau abgerechnet, monatlich kündbar |
+| Adresse + HTTPS (Pflicht für Push) | **DuckDNS** (kostenlos) oder eigene Domain | 0 € bzw. ca. 1 €/Monat |
+| Push-Benachrichtigung | Web Push über Apple/Google/Mozilla | 0 € |
+| Ausfallüberwachung | **healthchecks.io** (+ optional UptimeRobot) | 0 € |
+| Wetterdaten | DWD, Bright Sky, MET Norway | 0 € |
 
-Empfohlen wird **Hetzner CX23**: Für einen ständig laufenden Prozess mit lokaler Datenbank ist ein kleiner VPS am einfachsten und vorhersehbarsten. Ein vorhandener Raspberry Pi oder ein NAS mit Docker geht ebenso.
+Warum dieser Weg: Ein kleiner Server mit lokaler Datenbank ist für einen Dienst, der rund um die Uhr Daten abruft, am einfachsten und am berechenbarsten. Angebote mit „Schlafmodus“ (z. B. kostenlose Render-Instanzen) sind ungeeignet, weil die Überwachung dort pausiert. Ist der CX23 nicht bestellbar, passt auch der **CAX11** (ARM, ca. 6,49 € netto inkl. IPv4); die Einrichtung ist identisch.
 
-Laufende Gesamtkosten im **kostenlosen Basisbetrieb** (DWD + MET Norway, Telegram, healthchecks.io, UptimeRobot): **ca. 6 €/Monat** (Server) und optional ca. 1 €/Monat für eine Domain. Optionale Erweiterungen: Open-Meteo-API-Abo (Multi-Modell-Vergleich, laut Anbieter ab ca. 29 €/Monat) und die KI-Auswertung der Meldungen (wenige €/Monat).
+Wartung: Sicherheitsupdates installiert der Server selbst (Neustart bei Bedarf um 13:10 Uhr, ca. 1 Minute). Die Datenbank wird täglich gesichert (7 Tage). Neue App-Versionen spielt ein einziger Befehl ein (siehe unten).
 
-## 2. Server einrichten (Hetzner, Ubuntu 24.04)
+---
 
-1. Bei Hetzner Cloud ein Projekt anlegen, Server **CX23**, Standort Falkenstein oder Nürnberg, Image Ubuntu 24.04, eigenen SSH-Schlüssel hinterlegen. *(Kostenpflichtig – erst nach eigener Entscheidung buchen.)*
-2. Firewall in der Hetzner-Konsole: eingehend nur 22 (SSH), 80 und 443.
-3. Anmelden und Docker installieren:
-   ```bash
-   ssh root@<server-ip>
-   apt update && apt -y upgrade && apt -y install docker.io docker-compose-v2 git unattended-upgrades
-   ```
-4. Optional Domain: A-Record (z. B. `winterdienst.example.de`) auf die Server-IP setzen.
-5. Anwendung holen und konfigurieren:
-   ```bash
-   git clone <repo-url> winterdienst && cd winterdienst
-   cp .env.example .env && nano .env      # siehe Abschnitt 4
-   nano Caddyfile                          # Domain eintragen
-   docker compose up -d --build
-   docker compose logs -f winterdienst     # erste Abrufe beobachten
-   ```
-6. Die SQLite-Datei liegt im Docker-Volume `/data` und übersteht Neustarts und Updates.
+## Schritt 1 – Ausfallüberwachung anlegen (healthchecks.io, kostenlos)
 
-**Straßenkarte (einmalig):** `docker compose exec winterdienst npm run map:fetch` lädt die OpenStreetMap-Karte der Region (ca. 150 MB, kostenlos) ins Volume `/data/map`. Dafür braucht der Server einmalig Zugriff auf github.com und build.protomaps.com.
+1. Auf **healthchecks.io** ein kostenloses Konto anlegen.
+2. Den vorhandenen Check umbenennen in „Winterdienst“. **Period: 5 minutes, Grace: 15 minutes.**
+3. Unter *Integrations* die E-Mail-Benachrichtigung aktiv lassen (optional zusätzlich die healthchecks.io-App oder SMS).
+4. Die **Ping-URL** kopieren (`https://hc-ping.com/…`). Sie wird in Schritt 3 gebraucht.
 
-**Update:** `git pull && docker compose up -d --build`. **Sicherung:** `docker compose exec winterdienst sh -c 'cp /data/winterdienst.db /data/backup.db'` und die Datei regelmäßig herunterladen (sie ist klein). Hetzner-Snapshots sind kostenpflichtig.
+So entstehen zwei unabhängige Warnwege:
+- Fällt der **Server** aus, bleibt der Ping aus → healthchecks.io meldet sich nach spätestens 20 Minuten.
+- Sind **Wetterdaten** einer kritischen Quelle veraltet (Warnungen, Messung, Hauptprognose), sendet der Server „fail“ mit der Quelle → sofortige Meldung. Zusätzlich kommt eine Push-Meldung „Ausfall: …“ aufs Handy.
 
-## 3. Telegram-Bot
+## Schritt 2 – Adresse festlegen
 
-1. In Telegram **@BotFather** öffnen → `/newbot` → Namen und Benutzernamen vergeben. Den **Token** notieren (geheim halten).
-2. Dem Bot eine Nachricht schreiben (bei Gruppen: Bot zur Gruppe hinzufügen und dort etwas schreiben).
-3. Chat-ID ermitteln: `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen → `"chat":{"id": …}`. Gruppen-IDs sind negativ.
-4. In `.env`: `TELEGRAM_BOT_TOKEN=…`, `TELEGRAM_CHAT_IDS=…` (mehrere mit Komma).
-5. Testen: `docker compose exec winterdienst npm run check-sources -- --send-test` oder im Dashboard unter *Einstellungen → Testnachricht senden*.
-6. Auf dem Telefon den Chat als **Ausnahme von „Nicht stören“** zulassen, eigener lauter Ton. Orange- und Rot-Warnungen werden auch nachts sofort zugestellt.
+Push auf dem iPhone funktioniert nur über HTTPS mit einer festen Adresse.
 
-## 4. Umgebungsvariablen
+**Kostenlos mit DuckDNS:** Auf **duckdns.org** anmelden (z. B. mit einem Google- oder GitHub-Konto), einen Namen wählen, z. B. `mein-winterdienst` → Adresse `mein-winterdienst.duckdns.org`. Die IP wird in Schritt 4 eingetragen.
+
+**Oder eigene Domain** (ca. 1 €/Monat, unabhängig von einem Gratisdienst): einen Eintrag wie `winterdienst.meinefirma.de` vorsehen; der A-Record folgt in Schritt 4.
+
+Wichtig: Die Adresse später nicht mehr wechseln – sonst muss die App auf jedem Gerät neu installiert und Push neu aktiviert werden.
+
+## Schritt 3 – Server anlegen (Hetzner, kostenpflichtig)
+
+1. Konto bei **Hetzner Cloud** anlegen und ein Projekt „Winterdienst“ erstellen.
+2. *Server hinzufügen*:
+   - **Standort:** Nürnberg oder Falkenstein
+   - **Image:** Ubuntu 24.04
+   - **Typ:** Shared vCPU · x86 · **CX23** (falls nicht verfügbar: Arm64 · CAX11)
+   - **Netzwerk:** öffentliche IPv4 und IPv6 aktiviert lassen
+   - **SSH-Key:** optional. Ohne Schlüssel kommt das root-Passwort per E-Mail; es wird nur für eine Fehlersuche gebraucht.
+   - **Backups:** optional (+20 % ≈ 1,10 €/Monat). Die App sichert ihre Datenbank ohnehin täglich auf dem Server.
+   - **Cloud config:** den Inhalt von [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml) einfügen und darin **drei Werte** ändern:
+     - `DOMAIN=` die Adresse aus Schritt 2 (ohne `https://`)
+     - `ADMIN_TOKEN=` ein eigenes, langes Passwort (mind. 16 Zeichen, nur Buchstaben, Ziffern, Bindestriche). Gut notieren – es wird für die Anmeldung der Geräte gebraucht.
+     - `HEALTHCHECK_PING_URL=` die Ping-URL aus Schritt 1
+   - **Name:** `winterdienst`
+3. *Kostenpflichtig erstellen*. Die Einrichtung läuft danach automatisch (Docker, Firewall, App, Push-Schlüssel, Straßenkarte, tägliche Sicherung).
+
+## Schritt 4 – Adresse auf den Server zeigen lassen
+
+Die **IPv4-Adresse** des neuen Servers aus der Hetzner-Übersicht kopieren und eintragen:
+- DuckDNS: im Feld „current ip“ neben dem Namen eintragen → *update ip*.
+- Eigene Domain: A-Record auf diese IP setzen.
+
+Nach ca. 10 Minuten ist die App unter `https://<adresse>` erreichbar. Das HTTPS-Zertifikat holt sich der Server selbst.
+
+## Schritt 5 – App aufs Smartphone und Push aktivieren
+
+**iPhone/iPad (ab iOS 16.4):**
+1. `https://<adresse>` in **Safari** öffnen → *Teilen* → **Zum Home-Bildschirm**.
+2. Die App **vom Home-Bildschirm** öffnen (nicht in Safari).
+3. Oben rechts *Menü* → **Einstellungen** → Admin-Token eintragen → *Speichern*.
+4. **Push auf diesem Gerät aktivieren** → Mitteilungen *Erlauben*.
+5. **Testnachricht senden** – die Mitteilung erscheint nach wenigen Sekunden.
+
+**Android:** In Chrome öffnen → Menü → *App installieren* (empfohlen) → dann wie oben ab Punkt 3.
+
+Weitere Geräte genauso anmelden. Ein Gerät abmelden: dort *Push hier abmelden*.
+
+**Nachts zuverlässig:** In *Einstellungen → Fokus → Nicht stören* (iPhone) bzw. *Nicht stören → Apps* (Android) die Winterdienst-App als Ausnahme zulassen. Web-Apps können den Stumm-Modus nicht mit „kritischen Hinweisen“ durchbrechen.
+
+## Schritt 6 – Abnahme
+
+1. In der App unter *Menü → Datenquellen* prüfen, dass alle Quellen „aktuell“ sind (erste Abrufe dauern bis zu 30 Minuten).
+2. Auf healthchecks.io muss der Check nach einigen Minuten grün („up“) sein.
+3. Optional: **UptimeRobot** (kostenlos) mit einem HTTP-Monitor auf `https://<adresse>/healthz` (5 min). Er prüft zusätzlich die Erreichbarkeit von außen (HTTPS, Zertifikat).
+
+---
+
+## Betrieb und Wartung
+
+Anmelden per SSH (`ssh root@<server-ip>`) oder über die *Konsole* in der Hetzner-Oberfläche.
+
+| Aufgabe | Befehl |
+|---|---|
+| Neue Version einspielen | `cd /opt/winterdienst && bash deploy/update.sh` |
+| Protokoll ansehen | `cd /opt/winterdienst && docker compose logs --tail 100 winterdienst` |
+| Protokoll der Ersteinrichtung | `cat /var/log/winterdienst-install.log` |
+| Live-Prüfung aller Quellen | `cd /opt/winterdienst && docker compose exec winterdienst npm run check-sources` |
+| Einstellungen ändern (z. B. Ping-URL) | `nano /opt/winterdienst/.env`, danach `docker compose up -d` |
+| Straßenkarte nachladen/aktualisieren | `docker compose exec winterdienst npm run map:fetch` |
+| Sicherungen | `/opt/winterdienst/data/backup/` (eine Datei je Wochentag) |
+
+Die Push-Schlüssel liegen nur in `/opt/winterdienst/.env` auf dem Server. Werden sie neu erzeugt, müssen alle Geräte Push erneut aktivieren.
+
+## Umgebungsvariablen
 
 | Variable | Pflicht | Zweck |
 |---|---|---|
-| `BASE_URL` | ja | öffentliche Adresse, wird in Nachrichten verlinkt und im User-Agent genannt |
-| `ADMIN_TOKEN` | ja | ≥ 16 Zeichen (`openssl rand -hex 24`), schützt Verwaltung |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS` | ja | Benachrichtigung |
-| `DASHBOARD_PASSWORD` | empfohlen | HTTP-Basic-Auth für das ganze Dashboard |
-| `HTTP_USER_AGENT` | empfohlen | MET Norway verlangt einen User-Agent mit Kontakt, z. B. `winterdienst/1.1 (+https://ihre-domain.de; betrieb@ihre-firma.de)` |
-| `HEALTHCHECK_PING_URL` | empfohlen | Totmann-Schalter (Abschnitt 5) |
-| `OPEN_METEO_API_KEY` | optional | schaltet den Multi-Modell-Vergleich (kostenpflichtiges Abo) frei |
-| `ENABLE_MET_NORWAY` | optional | `0` schaltet MET Norway ab (Standard: an) |
-| `ANTHROPIC_API_KEY` | optional | KI-Zusammenfassung der Meldungen |
+| `DOMAIN`, `BASE_URL` | ja | Adresse der App (HTTPS) |
+| `ADMIN_TOKEN` | ja | ≥ 16 Zeichen, schützt Verwaltung und Geräteanmeldung |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | ja (für Push) | automatisch erzeugt; manuell mit `npm run push:keys` |
+| `HEALTHCHECK_PING_URL` | empfohlen | Totmann-Schalter |
+| `HTTP_USER_AGENT` | empfohlen | MET Norway verlangt eine Kennung mit Kontakt (Standard: App-Adresse) |
+| `DASHBOARD_PASSWORD` | optional | Passwort für das ganze Dashboard. Auf dem iPhone kann die Home-Bildschirm-App dann wiederholt nachfragen; Verwaltung ist ohnehin per Admin-Token geschützt |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS`, `NTFY_URL` | optional | zusätzliche Kanäle, nicht erforderlich |
+| `OPEN_METEO_API_KEY` | optional, kostenpflichtig | Multi-Modell-Vergleich (höhere Prognosesicherheit) |
+| `ANTHROPIC_API_KEY` | optional, kostenpflichtig | KI-Zusammenfassung der Meldungen |
 
-Geheimnisse gehören nur in `.env` auf dem Server (Rechte `chmod 600 .env`), nie ins Repository.
+Geheimnisse gehören nur in `.env` auf dem Server (Rechte 600), nie ins Repository.
 
-## 5. Externe Ausfallüberwachung
+## Spätere Erweiterung: SWSMOS
 
-Fällt der ganze Server aus, kann er selbst nichts melden. Darum zwei unabhängige, kostenlose Wächter:
-
-1. **healthchecks.io** (Totmann-Schalter, kostenlos bis 20 Checks): Check anlegen, Periode 5 min, Karenz 15 min, Benachrichtigung per Telegram-Integration oder E-Mail. Ping-URL als `HEALTHCHECK_PING_URL` eintragen. Die App pingt alle 5 min; liefert eine kritische Quelle (Warnungen, Hauptprognose) keine Daten mehr, sendet sie `/fail`.
-2. **UptimeRobot** (kostenlos bis 50 Monitore, gewerbliche Nutzung erlaubt): HTTP-Monitor auf `https://<domain>/healthz`, Intervall 5 min. `/healthz` antwortet 503, wenn Warnungen oder die Hauptprognose veraltet sind. Ist `DASHBOARD_PASSWORD` gesetzt, bleibt `/healthz` trotzdem ohne Passwort erreichbar.
-
-## 6. Abnahme nach der Inbetriebnahme
-
-```bash
-docker compose exec winterdienst npm run check-sources -- --send-test
-```
-Das Skript prüft alle Quellen live (Erreichbarkeit, Format, Zuordnung, Zeitzonen, Einheiten, Aktualität, fehlende Parameter, Telegram) und schreibt das Ergebnis nach `data/source-check.json`; es erscheint im Dashboard unter *Quellen*. Details: [`produktivpruefung.md`](produktivpruefung.md).
-
-Danach im Dashboard prüfen: *Quellen* zeigt alle aktiven Quellen als „live verifiziert“, die Kopfzeile meldet keine eingeschränkte Datenlage.
+Die Straßenwetter-Prognose des DWD (SWSMOS) ist zurückgestellt. Die Recherche steht in [`strassenwetter.md`](strassenwetter.md). Die Risikoengine nimmt zusätzliche Quellen als eigene Zeitreihe auf (`src/sources/`, Eintrag in `monitor.js`); am Server ändert sich dafür nichts.

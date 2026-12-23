@@ -2,7 +2,7 @@
 import { config, levelIndex, LEVEL_LABEL } from '../config.js';
 import * as db from '../db.js';
 import { HAZARDS, fmtTime } from '../engine/risk.js';
-import { sendTelegram, sendNtfy, escapeHtml, channelsConfigured } from './channels.js';
+import { sendTelegram, sendNtfy, sendPushAll, escapeHtml, channelsConfigured } from './channels.js';
 
 const H = 3600e3;
 const EMOJI = { green: '🟢', yellow: '🟡', orange: '🟠', red: '🔴' };
@@ -56,6 +56,19 @@ const duration = (c) => {
   return h > 0 ? `ca. ${h} h (bis ${fmtTime(c.end)})` : null;
 };
 
+// Hinweis zur Belastbarkeit: keine definitive Entwarnung oder Einsatzentscheidung auf unzureichender Datenbasis
+export function certaintyNote(assessment, changes) {
+  const indep = assessment.basis?.independent ?? 0;
+  const forecast = changes.filter((c) => !c.kind.startsWith('official') && !['measured', 'short_term', 'all_clear'].includes(c.kind));
+  if (changes.some((c) => c.kind === 'all_clear') && (indep < 3 || !assessment.complete)) {
+    return 'Datenbasis eingeschränkt – keine sichere Entwarnung. Straßenzustand weiter beobachten.';
+  }
+  if (forecast.some((c) => levelIndex(c.level) >= 2) && (indep < 2 || forecast.some((c) => c.confidence === 'niedrig'))) {
+    return `Prognose unsicher${indep < 2 ? ' (nur eine unabhängige Prognosequelle)' : ''} – vor Ort bestätigen, Einsatz nicht allein darauf stützen.`;
+  }
+  return null;
+}
+
 export function formatMessage(location, assessment, changes) {
   const top = changes.reduce((a, c) => (levelIndex(c.level) > levelIndex(a.level) ? c : a), changes[0]);
   const lvl = assessment.level;
@@ -80,20 +93,30 @@ export function formatMessage(location, assessment, changes) {
   lines.push('');
   lines.push(`Quellen: ${escapeHtml([...sources].join(' · '))}`);
   if (!assessment.complete) lines.push(`⚠️ Datenlage unvollständig: ${escapeHtml(assessment.dataIssues.join('; '))}`);
+  const note = certaintyNote(assessment, changes);
+  if (note) lines.push(`⚠️ ${escapeHtml(note)}`);
   lines.push(`<a href="${config.baseUrl}/#loc-${location.id}">Dashboard öffnen</a>`);
   lines.push('<i>Entscheidungshilfe – ersetzt keine Kontrolle vor Ort.</i>');
   return { html: lines.join('\n'), title: `${location.name}: ${top.title}`, level: levelIndex(top.level) > levelIndex(lvl) ? top.level : lvl };
 }
 
-export async function deliver({ html, title, level, locationId, keys, kind }) {
+// Kurzfassung für Push: ohne Link- und Fußzeilen, Länge begrenzt (Push-Nachrichten fassen höchstens ca. 4 KB)
+export function pushBody(plain) {
+  return plain.split('\n').slice(1).filter((l) => l.trim() && !/^(Dashboard öffnen|Quellenstatus|Entscheidungshilfe)/.test(l.trim())).join('\n').slice(0, 900);
+}
+
+export async function deliver({ html, title, level, locationId, keys, kind, url = '/' }) {
   const plain = html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const ch = channelsConfigured();
   const ids = keys.map((k) => db.logNotification({ locationId, dedupeKey: k, level, kind, text: plain, status: 'pending' }));
   let status = 'sent'; let error = null; const used = [];
-  if (!ch.telegram && !ch.ntfy) status = 'no_channel';
-  try { if (ch.telegram) { await sendTelegram(html, { critical: level === 'red' }); used.push('telegram'); } } catch (e) { error = `telegram: ${e.message}`; }
-  try { if (ch.ntfy) { await sendNtfy(title, plain, { level, click: config.baseUrl }); used.push('ntfy'); } } catch (e) { error = [error, `ntfy: ${e.message}`].filter(Boolean).join('; '); }
-  if ((ch.telegram || ch.ntfy) && !used.length) status = 'failed';
+  const any = ch.push || ch.telegram || ch.ntfy;
+  if (!any) status = 'no_channel';
+  const add = (name, e) => { error = [error, `${name}: ${e.message}`].filter(Boolean).join('; '); };
+  try { if (ch.push) { const r = await sendPushAll({ title, body: pushBody(plain), level, url, tag: locationId ? `wd-loc-${locationId}` : `wd-${kind.split(',')[0]}` }); if (r.sent) used.push('push'); if (r.errors?.length) add('push', new Error(r.errors.join('; '))); } } catch (e) { add('push', e); }
+  try { if (ch.telegram) { await sendTelegram(html, { critical: level === 'red' }); used.push('telegram'); } } catch (e) { add('telegram', e); }
+  try { if (ch.ntfy) { await sendNtfy(title, plain, { level, click: config.baseUrl }); used.push('ntfy'); } } catch (e) { add('ntfy', e); }
+  if (any && !used.length) status = 'failed';
   for (const id of ids) db.updateNotificationStatus(id, status, used.join(','), error);
   if (status === 'failed') console.error('[notify] Versand fehlgeschlagen:', error);
   return status;
@@ -115,7 +138,7 @@ export async function processChanges(location, assessment, changes, settings, no
   }
   if (!send.length) return { sent: 0, deferred: deferred.length };
   const msg = formatMessage(location, assessment, send.map((x) => x.c));
-  const status = await deliver({ ...msg, locationId: location.id, keys: send.map((x) => x.key), kind: send.map((x) => x.c.kind).join(',') });
+  const status = await deliver({ ...msg, url: `/#loc-${location.id}`, locationId: location.id, keys: send.map((x) => x.key), kind: send.map((x) => x.c.kind).join(',') });
   return { sent: send.length, deferred: deferred.length, status };
 }
 
@@ -137,7 +160,7 @@ export async function flushDeferred(settings, now = Date.now()) {
     const loc = db.getLocation(locId); const a = db.latestAssessment(locId);
     if (!loc || !a) continue;
     const msg = formatMessage(loc, a, list.map((x) => ({ ...x.c, title: `(Nachtrag Nachtruhe) ${x.c.title}` })));
-    await deliver({ ...msg, locationId: locId, keys: list.map((x) => x.key), kind: 'deferred' });
+    await deliver({ ...msg, url: `/#loc-${locId}`, locationId: locId, keys: list.map((x) => x.key), kind: 'deferred' });
   }
   return rows.length;
 }
@@ -145,7 +168,7 @@ export async function flushDeferred(settings, now = Date.now()) {
 // Systemmeldungen (Ausfall/Wiederherstellung) – immer, auch nachts
 export async function notifySystem(title, text, level = 'red') {
   const html = `${level === 'red' ? '⚠️' : '✅'} <b>${escapeHtml(title)}</b>\n${escapeHtml(text)}\n<a href="${config.baseUrl}/#quellen">Quellenstatus</a>`;
-  return deliver({ html, title, level, locationId: null, keys: [`system:${title}:${Math.floor(Date.now() / H)}`], kind: 'system' });
+  return deliver({ html, title, level, locationId: null, keys: [`system:${title}:${Math.floor(Date.now() / H)}`], kind: 'system', url: '/#quellen' });
 }
 
 export async function sendTest() {

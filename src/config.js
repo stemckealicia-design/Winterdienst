@@ -27,6 +27,10 @@ export const config = {
   dashboardPassword: env.DASHBOARD_PASSWORD || '',
 
   // Benachrichtigung
+  // Web Push direkt an die installierte App (iOS ab 16.4 als Home-Bildschirm-App, Android, Desktop). Schlüssel: npm run push:keys
+  vapidPublicKey: env.VAPID_PUBLIC_KEY || '',
+  vapidPrivateKey: env.VAPID_PRIVATE_KEY || '',
+  vapidSubject: env.VAPID_SUBJECT || (/^https:/.test(env.BASE_URL || '') ? env.BASE_URL.replace(/\/$/, '') : 'mailto:admin@example.invalid'),
   telegramToken: env.TELEGRAM_BOT_TOKEN || '',
   telegramChatIds: list(env.TELEGRAM_CHAT_IDS),
   ntfyUrl: env.NTFY_URL || '', // z. B. https://ntfy.sh/<geheimes-topic>

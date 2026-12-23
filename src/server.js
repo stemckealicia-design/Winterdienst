@@ -9,7 +9,8 @@ import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { geocode } from './sources/geocode.js';
 import { DEFAULT_FEEDS, AUTOBAHN_ROADS } from './sources/news.js';
 import { MODEL_CATALOG, FAMILY_LABEL } from './sources/models.js';
-import { channelsConfigured } from './notify/channels.js';
+import { channelsConfigured, pushEnabled } from './notify/channels.js';
+import { validSubscription } from './notify/webpush.js';
 import { sendTest } from './notify/notifier.js';
 import { createAndSendReport } from './report.js';
 import * as monitor from './monitor.js';
@@ -178,6 +179,7 @@ async function api(req, res, url) {
   if (p === '/api/reports' && m === 'GET') return send(res, 200, { reports: db.listReports(20) });
   if (p === '/api/feedback' && m === 'GET') return send(res, 200, { feedback: db.listFeedback(200), stats: db.feedbackStats(), outcomes: db.FEEDBACK_OUTCOMES });
 
+  if (p === '/api/push/key' && m === 'GET') return send(res, 200, { publicKey: pushEnabled() ? config.vapidPublicKey : null });
   if (p.startsWith('/api/admin/')) {
     const auth = adminAuth(req);
     if (!auth.ok) return send(res, auth.status, { error: auth.error });
@@ -211,7 +213,19 @@ async function api(req, res, url) {
       const out = await createAndSendReport(r[1], { send: b.send === true });
       return send(res, 200, { id: out.id, text: out.html, level: out.report.level });
     }
-    if (p === '/api/admin/test-notification' && m === 'POST') return send(res, 200, { status: await sendTest() });
+    if (p === '/api/admin/test-notification' && m === 'POST') return send(res, 200, { status: await sendTest(), channels: channelsConfigured() });
+    // Push-Geräte: Anmeldung nur mit Admin-Token; Endpunkte/Schlüssel werden nie ausgegeben
+    if (p === '/api/admin/push/subscribe' && m === 'POST') {
+      if (!pushEnabled()) return send(res, 409, { error: 'Push ist auf dem Server nicht eingerichtet (VAPID-Schlüssel fehlen).' });
+      const b = await readBody(req);
+      if (!validSubscription(b.subscription)) return send(res, 400, { error: 'Ungültige Push-Anmeldung.' });
+      db.savePushSubscription(b.subscription, b.label ? String(b.label).slice(0, 60) : null);
+      return send(res, 201, { ok: true, devices: db.pushDevices().length });
+    }
+    if (p === '/api/admin/push/unsubscribe' && m === 'POST') { const b = await readBody(req); if (b.endpoint) db.deletePushSubscription({ endpoint: String(b.endpoint) }); return send(res, 200, { ok: true }); }
+    if (p === '/api/admin/push/status' && m === 'POST') { const b = await readBody(req); return send(res, 200, { registered: !!(b.endpoint && db.hasPushSubscription(String(b.endpoint))) }); }
+    if (p === '/api/admin/push/devices' && m === 'GET') return send(res, 200, { devices: db.pushDevices() });
+    if ((r = p.match(/^\/api\/admin\/push\/devices\/(\d+)$/)) && m === 'DELETE') { db.deletePushSubscription({ id: Number(r[1]) }); return send(res, 204, ''); }
     if ((r = p.match(/^\/api\/admin\/run\/(\w+)$/)) && m === 'POST') {
       const jobs = { warnings: monitor.jobWarnings, models: monitor.jobModels, observations: monitor.jobObservations, radar: monitor.jobRadar, mosmix: monitor.jobMosmix, metno: monitor.jobMetNorway, regionRadar: monitor.jobRegionRadar, mapWarnings: monitor.jobMapWarnings, news: monitor.jobNews, health: monitor.jobHealth };
       if (!jobs[r[1]]) return send(res, 404, { error: 'Job unbekannt' });

@@ -1,0 +1,26 @@
+#cloud-config
+# Winterdienst – automatische Ersteinrichtung eines frischen Ubuntu-24.04-Servers (z. B. Hetzner Cloud).
+# Beim Anlegen des Servers in das Feld „Cloud config“ einfügen und VORHER nur die drei Werte unter
+# EINSTELLUNGEN anpassen. Danach läuft alles von selbst (ca. 5–10 Minuten).
+package_update: true
+package_upgrade: true
+packages: [docker.io, docker-compose-v2, git, unattended-upgrades, ufw]
+write_files:
+  - path: /root/winterdienst-settings.env
+    permissions: '0600'
+    content: |
+      # ===================== EINSTELLUNGEN =====================
+      # Adresse der App (Domain bzw. DuckDNS-Name, ohne https://)
+      DOMAIN=mein-winterdienst.duckdns.org
+      # Eigenes Admin-Passwort: mind. 16 Zeichen, nur Buchstaben, Ziffern und Bindestriche
+      ADMIN_TOKEN=hier-ein-langes-eigenes-passwort
+      # Ping-Adresse von healthchecks.io (https://hc-ping.com/...), leer lassen falls noch nicht vorhanden
+      HEALTHCHECK_PING_URL=
+      # =========================================================
+  - path: /etc/apt/apt.conf.d/52winterdienst-upgrades
+    content: |
+      // Sicherheitsupdates automatisch; nötige Neustarts mittags (geringstes Glätterisiko, Ausfall ca. 1 Minute)
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "13:10";
+runcmd:
+  - [bash, -c, "git clone https://github.com/stemckealicia-design/winterdienst.git /opt/winterdienst && bash /opt/winterdienst/deploy/install.sh > /var/log/winterdienst-install.log 2>&1"]
