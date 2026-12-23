@@ -31,10 +31,38 @@ write_files:
       # 9) Backblaze B2: applicationKey (geheim)
       BACKUP_S3_SECRET=HIER-EINTRAGEN
       # ========================================================================================
+  - path: /root/winterdienst-status.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Nur bei einer fehlgeschlagenen Einrichtung: Protokoll (ohne Geheimnisse) als Webseite auf Port 80 zeigen,
+      # damit der Fehler ohne Konsole im Browser sichtbar ist: http://<IPv4-Adresse>
+      D=/var/lib/winterdienst-status; mkdir -p $D
+      { cloud-init status --long 2>&1; echo; tail -n 80 /var/log/winterdienst-install.log 2>&1; } > $D/raw.txt
+      python3 - $D/raw.txt /root/winterdienst-settings.env /opt/winterdienst/.env > $D/index.html <<'PY'
+      import sys, os, html
+      text = open(sys.argv[1], errors='replace').read()
+      secrets = []
+      for f in sys.argv[2:]:
+          if os.path.exists(f):
+              for line in open(f, errors='replace'):
+                  if '=' in line and not line.lstrip().startswith('#'):
+                      v = line.split('=', 1)[1].strip()
+                      if len(v) >= 6 and v != 'HIER-EINTRAGEN':
+                          secrets.append(v)
+      for v in sorted(secrets, key=len, reverse=True):
+          text = text.replace(v, '***')
+      print('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            '<title>Winterdienst: Einrichtung fehlgeschlagen</title><h2>Einrichtung fehlgeschlagen</h2>'
+            '<pre style="white-space:pre-wrap;font-size:13px">' + html.escape(text) + '</pre>')
+      PY
+      rm -f $D/raw.txt
+      ufw allow 80/tcp >/dev/null 2>&1 || true
+      systemd-run --unit=winterdienst-status --property=Restart=always python3 -m http.server 80 --directory $D
   - path: /etc/apt/apt.conf.d/52winterdienst-upgrades
     content: |
       // Sicherheitsupdates automatisch; nötige Neustarts mittags (geringstes Glätterisiko, Ausfall ca. 1 Minute)
       Unattended-Upgrade::Automatic-Reboot "true";
       Unattended-Upgrade::Automatic-Reboot-Time "13:10";
 runcmd:
-  - [bash, -c, "git clone https://github.com/stemckealicia-design/winterdienst.git /opt/winterdienst && bash /opt/winterdienst/deploy/install.sh > /var/log/winterdienst-install.log 2>&1"]
+  - [bash, -c, "{ git clone https://github.com/stemckealicia-design/winterdienst.git /opt/winterdienst && bash /opt/winterdienst/deploy/install.sh; } > /var/log/winterdienst-install.log 2>&1 || bash /root/winterdienst-status.sh"]

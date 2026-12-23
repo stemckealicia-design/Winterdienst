@@ -47,7 +47,8 @@ CONF
   chmod 600 .env
 fi
 
-docker compose up -d --build
+# Bauen und starten; bei vorübergehenden Fehlern (z. B. Download-Begrenzung von Docker Hub) bis zu 3 Versuche
+for i in 1 2 3; do docker compose up -d --build && break; [ "$i" = 3 ] && exit 1; echo "Neuer Versuch in 2 Minuten …"; sleep 120; done
 
 # Straßenkarte für das Radar (einmalig, ca. 150 MB, kostenlos)
 if [ ! -f data/map/region.pmtiles ]; then
