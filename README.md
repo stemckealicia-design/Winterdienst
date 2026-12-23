@@ -24,7 +24,7 @@ Schlanke, selbst gehostete Webanwendung für einen gewerblichen Winterdienst (Sc
 | Benachrichtigung | Telegram, optional zusätzlich ntfy. Schwellen einstellbar, Duplikatschutz, Bündelung, Ausfallmeldungen. Nachtruhe individuell einstellbar und **standardmäßig aus**; Orange, Rot und Verschiebungen des Einsatzzeitpunkts gehen immer sofort raus |
 | Lageberichte | Täglicher Abendbericht (Standard 17:00) und optionaler Morgenbericht (04:00), Zeiten einstellbar: Wetter, Gefahren, Beginn, Unsicherheit, Meldungen, mögliche Vorbereitung |
 | Prognosequalität | Rückmeldung zu vergangenen Warnungen (eingetreten, nicht eingetreten, früher, später, nicht erkannt), Auswertung und CSV-Export. Schwellen werden dadurch **nicht** automatisch verändert |
-| Dashboard | PWA ohne externe Ressourcen, dunkel und hell, eigene Mobilansicht. Lage mit atmosphärischem Himmel und den fünf Fragen (Handlungsbedarf, ab wann, wo, warum, was hat sich verändert), 24/48-h-Zeitleiste (Temperatur, Boden, Frostgrenze, Niederschlag, Gefahrenfenster, Sonnenauf- und -untergang), Karte mit Radar, Zugrichtung und Warngebieten, Modellvergleich, Lagebild, Verlauf, Quellenprüfung, Einstellungen |
+| Dashboard | PWA ohne externe Ressourcen, dunkel und hell, mobil zuerst. Fünf Bereiche: **Wetter** (Temperatur, Gefahr als Überschrift mit Zeitfenster, Handlungsempfehlung, Stundenverlauf mit 0-°C-Linie, Einsatzgebiete), **Prognose** (24/48-h-Zeitleiste, Gefahren mit Begründung, sieben Tage, Modellvergleich auf Wunsch), **Radar** (Vollbild-Karte mit Straßen und Orten, Radarfilm mit Vorhersage, Zugrichtung, amtliche Warngebiete, Ebenenwahl), **Lagebild** (Meldungen), **Warnungen** (amtlich und eigene Bewertung). Verlauf, Datenquellen und Einstellungen liegen im Menü oben rechts |
 | Nachrichten | Google-News-Suchen (NDR, Braunschweiger Zeitung, regionalHeute, Region), HAZ, WAZ, Polizei-Presseportal und Autobahn-API. Duplikate werden zusammengefasst, Artikel zur selben DWD-Warnung gebündelt, jede Meldung zeitlich eingeordnet (angekündigt, aktuell, vergangen). Optional fasst Claude die Meldungen zusammen |
 
 Die Quellenrecherche mit Matrix und Begründung steht in [`docs/quellenmatrix.md`](docs/quellenmatrix.md).
@@ -128,6 +128,15 @@ Ohne Docker genügt Node.js ≥ 22.5:
 npm ci --omit=dev && npm start
 ```
 
+**Straßenkarte für das Radar (einmalig, kostenlos):**
+```bash
+docker compose exec winterdienst npm run map:fetch    # ohne Docker: npm run map:fetch
+```
+- Lädt einen Ausschnitt der OpenStreetMap-Vektorkarte (Protomaps-Build, Raum Hannover–Magdeburg–Harz, ca. 150 MB) in den Datenordner neben die Datenbank.
+- Die App liefert die Karte danach selbst aus: zur Laufzeit gibt es keine Anfragen an Kartenanbieter und keine Kosten.
+- Ohne diesen Schritt funktioniert das Radar weiterhin (Radar, Warngebiete, Einsatzgebiete), nur ohne Straßen und Ortsnamen. Ein Hinweis in der Karte erinnert daran.
+- Aktualisieren: Befehl gelegentlich erneut ausführen. Ausschnitt ändern: `MAP_BBOX=west,süd,ost,nord`.
+
 ### 3. Pflicht-Umgebungsvariablen (`.env`)
 | Variable | Zweck |
 |---|---|
@@ -217,7 +226,10 @@ src/
   engine/risk.js     Risikoengine
   engine/changes.js  Änderungserkennung
   notify/            Kanäle (Telegram, ntfy) und Meldelogik
-public/              Dashboard (PWA): app.js steuert; js/ sky, timeline, models, map, util
+public/              Dashboard (PWA): app.js steuert; js/ wx (Texte, Icons), radar (MapLibre), tech (Verlauf, Quellen, Einstellungen), timeline, models, map (Ersatzkarte), util
+  vendor/            MapLibre GL und PMTiles (BSD-3), lokal ausgeliefert
+  map/               Kartenstile und Schriften (Noto Sans, OFL)
+scripts/             demo, check-sources, map:fetch (Kartendaten), map:style (Kartenstil erzeugen)
 docs/                Quellenmatrix, Deployment, Straßenwetter, Produktivprüfung
 test/                Tests
 ```
@@ -226,6 +238,9 @@ test/                Tests
 - Ein neues Modul in `src/sources/` liefert eine Zeitreihe im Format von `normalize()` (`times`, `temp`, `dew`, `precip`, `snow` …).
 - Es wird in `monitor.js` als Job eingetragen.
 - Die Risikoengine verarbeitet jede Reihe mit `family`-Angabe automatisch.
+
+### Lizenzen eingebundener Bestandteile
+MapLibre GL JS und PMTiles (BSD-3-Clause, `public/vendor/`), Schriften Inter Tight und Noto Sans (SIL OFL 1.1), Kartendaten © OpenStreetMap-Mitwirkende (ODbL) über Protomaps-Builds, Wetterdaten DWD (CC BY 4.0) und MET Norway (CC BY 4.0). Die Nachweise stehen auch in der Fußzeile des Dashboards.
 
 ### Nächste Ausbaustufen
 1. DWD **SWSMOS**-Fahrbahntemperatur und Fahrbahnzustand (Recherche: [`docs/strassenwetter.md`](docs/strassenwetter.md)).

@@ -79,12 +79,12 @@ export function mountMap(host, data, { places = [], selected = null, onSelect = 
       ctx.globalAlpha = 1;
     }
     // Bezugsorte (inaktiv) und Einsatzgebiete
-    ctx.font = '600 12px Manrope, system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    ctx.font = '600 12px "Inter Tight", system-ui, sans-serif'; ctx.textBaseline = 'middle';
     // Beschriftung mit einfacher Kollisionsvermeidung (rechts, links, oben, unten)
     const boxes = [];
     const hit = (b) => boxes.some((o) => b.x < o.x + o.w && b.x + b.w > o.x && b.y < o.y + o.h && b.y + b.h > o.y);
     const label = (text, qx, qy, color, weight, off) => {
-      ctx.font = `${weight} 12.5px Manrope, system-ui, sans-serif`;
+      ctx.font = `${weight} 12.5px 'Inter Tight', system-ui, sans-serif`;
       const w = ctx.measureText(text).width; const h = 15;
       const cand = [[qx + off, qy], [qx - off - w, qy], [qx - w / 2, qy - off - 4], [qx - w / 2, qy + off + 4]];
       let [x, y] = cand.find(([cx, cy]) => !hit({ x: cx, y: cy - h / 2, w, h })) || cand[0];
@@ -112,7 +112,7 @@ export function mountMap(host, data, { places = [], selected = null, onSelect = 
     const km = ext > 50 ? 20 : 10; const px = km * scale;
     const bx = 14; const by = Hh - (compact ? 62 : 70);
     ctx.strokeStyle = ink2; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + px, by); ctx.lineTo(bx + px, by - 4); ctx.stroke();
-    ctx.font = '600 11.5px Manrope, system-ui, sans-serif'; ctx.fillStyle = ink2; ctx.textBaseline = 'bottom'; ctx.fillText(`${km} km`, bx + px + 6, by + 1);
+    ctx.font = '600 11.5px "Inter Tight", system-ui, sans-serif'; ctx.fillStyle = ink2; ctx.textBaseline = 'bottom'; ctx.fillText(`${km} km`, bx + px + 6, by + 1);
     ctx.textBaseline = 'alphabetic';
   }
 

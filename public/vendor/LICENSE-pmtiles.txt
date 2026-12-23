@@ -1,0 +1,2 @@
+PMTiles (pmtiles.js) – BSD-3-Clause, Copyright (c) Protomaps LLC.
+https://github.com/protomaps/PMTiles

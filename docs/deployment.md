@@ -37,6 +37,8 @@ Laufende Gesamtkosten im **kostenlosen Basisbetrieb** (DWD + MET Norway, Telegra
    ```
 6. Die SQLite-Datei liegt im Docker-Volume `/data` und übersteht Neustarts und Updates.
 
+**Straßenkarte (einmalig):** `docker compose exec winterdienst npm run map:fetch` lädt die OpenStreetMap-Karte der Region (ca. 150 MB, kostenlos) ins Volume `/data/map`. Dafür braucht der Server einmalig Zugriff auf github.com und build.protomaps.com.
+
 **Update:** `git pull && docker compose up -d --build`. **Sicherung:** `docker compose exec winterdienst sh -c 'cp /data/winterdienst.db /data/backup.db'` und die Datei regelmäßig herunterladen (sie ist klein). Hetzner-Snapshots sind kostenpflichtig.
 
 ## 3. Telegram-Bot

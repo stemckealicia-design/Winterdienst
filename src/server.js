@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { join, extname, normalize } from 'node:path';
+import { join, extname, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { config, LEVEL_LABEL, staleAfter, intervals } from './config.js';
 import * as db from './db.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { geocode } from './sources/geocode.js';
 import { DEFAULT_FEEDS, AUTOBAHN_ROADS } from './sources/news.js';
 import { MODEL_CATALOG, FAMILY_LABEL } from './sources/models.js';
@@ -16,7 +16,7 @@ import * as monitor from './monitor.js';
 import { aiEnabled } from './sources/newsAi.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.pbf': 'application/x-protobuf' };
 const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-attr 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -268,6 +268,24 @@ export function validateSettings(b) {
   return out;
 }
 
+// Kartenhintergrund (data/map/region.pmtiles, per npm run map:fetch erzeugt) mit Byte-Range-Unterstützung
+// Kartendaten neben der Datenbank (im Docker-Volume /data dauerhaft gespeichert)
+const MAP_FILE = config.dbPath === ':memory:' ? join(process.cwd(), 'data', 'map', 'region.pmtiles') : join(dirname(config.dbPath), 'map', 'region.pmtiles');
+async function serveMap(req, res) {
+  let st;
+  try { st = await stat(MAP_FILE); } catch { return send(res, 404, 'Kartenhintergrund nicht installiert (npm run map:fetch)'); }
+  const base = { ...SECURITY_HEADERS, 'Content-Type': 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=86400', 'Last-Modified': st.mtime.toUTCString() };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (!m) { res.writeHead(200, { ...base, 'Content-Length': st.size }); return req.method === 'HEAD' ? res.end() : createReadStream(MAP_FILE).pipe(res); }
+  let start = m[1] === '' ? st.size - Number(m[2]) : Number(m[1]);
+  let end = m[1] === '' || m[2] === '' ? st.size - 1 : Math.min(Number(m[2]), st.size - 1);
+  if (!Number.isFinite(start) || start < 0) start = 0;
+  if (start > end || start >= st.size) { res.writeHead(416, { ...base, 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+  res.writeHead(206, { ...base, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+  if (req.method === 'HEAD') return res.end();
+  createReadStream(MAP_FILE, { start, end }).pipe(res);
+}
+
 async function serveStatic(req, res, url) {
   let path = decodeURIComponent(url.pathname);
   if (path === '/') path = '/index.html';
@@ -294,6 +312,7 @@ export function createApp() {
       }
       if (!dashboardAuth(req)) return send(res, 401, 'Anmeldung erforderlich', { 'WWW-Authenticate': 'Basic realm="Winterdienst", charset="UTF-8"' });
       if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+      if (url.pathname === '/map/region.pmtiles' && ['GET', 'HEAD'].includes(req.method)) return await serveMap(req, res);
       if (req.method !== 'GET') return send(res, 405, 'Methode nicht erlaubt');
       return await serveStatic(req, res, url);
     } catch (e) {

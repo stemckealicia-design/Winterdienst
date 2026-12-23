@@ -3,72 +3,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Wetterzentrale Winterdienst</title>
-  <meta name="description" content="Wetterüberwachung und Frühwarnung für den Winterdienst: Glätte- und Schneerisiko, Zeitleiste, Radar, Modellvergleich und Lagebild.">
-  <meta name="theme-color" content="#08111f">
+  <title>Winterdienst – Wetter und Glätte</title>
+  <meta name="description" content="Wetterüberwachung und Frühwarnung für den Winterdienst: Glätte- und Schneerisiko, Stundenprognose, Radar, Warnungen und Lagebild.">
+  <meta name="theme-color" content="#070d1a">
   <meta name="color-scheme" content="dark light">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
-  <link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/inter-tight-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/app.css">
   <script src="/js/theme.js"></script>
   <script src="/app.js" type="module"></script>
 </head>
 <body>
-  <header class="bar" id="bar">
-    <a class="brand" href="#lage" aria-label="Wetterzentrale Winterdienst – zur Lage">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3v26M4.7 9.5l22.6 13M4.7 22.5l22.6-13M16 3l-3 3m3-3 3 3M16 29l-3-3m3 3 3-3"/></svg>
-      <span>Wetterzentrale <b>Winterdienst</b></span>
+  <nav class="tabs" id="tabs" aria-label="Bereiche">
+    <a class="brand" href="#wetter" aria-label="Winterdienst – zum Wetter">
+      <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 3v26M4.7 9.5l22.6 13M4.7 22.5l22.6-13M16 3l-3 3m3-3 3 3M16 29l-3-3m3 3 3-3"/></svg>
+      <span>Winterdienst</span>
     </a>
-    <nav class="nav" id="nav" aria-label="Bereiche">
-      <a href="#lage" data-v="lage">Lage</a>
-      <a href="#prognose" data-v="prognose">Prognose</a>
-      <a href="#karte" data-v="karte">Karte</a>
-      <a href="#lagebild" data-v="lagebild">Lagebild</a>
-      <a href="#verlauf" data-v="verlauf">Verlauf</a>
-      <a href="#quellen" data-v="quellen">Quellen</a>
-      <a href="#einstellungen" data-v="einstellungen">Einstellungen</a>
-    </nav>
-    <div class="bar-end">
-      <span class="fresh" id="fresh" aria-live="polite">Lade …</span>
-      <button class="icon-btn" id="theme" type="button" aria-label="Hell/Dunkel umschalten" title="Hell/Dunkel umschalten">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14.5A8.5 8.5 0 0 1 9.5 3a8.5 8.5 0 1 0 11.5 11.5Z"/></svg>
-      </button>
-    </div>
-  </header>
-  <div class="demo-flag" id="demo" hidden>DEMO – simulierte Daten, keine echte Wetterlage</div>
+    <a class="tab" href="#wetter" data-v="wetter"></a>
+    <a class="tab" href="#prognose" data-v="prognose"></a>
+    <a class="tab" href="#radar" data-v="radar"></a>
+    <a class="tab" href="#lagebild" data-v="lagebild"></a>
+    <a class="tab" href="#warnungen" data-v="warnungen"></a>
+    <div class="tools"><span class="stand" id="stand"></span><button class="iconbtn" type="button" data-menu aria-label="Quellen, Technik und Einstellungen"></button></div>
+  </nav>
+  <div class="demo-flag" id="demo" hidden>Demo – simulierte Daten, keine echte Wetterlage</div>
 
   <main id="main">
-    <section class="view" id="v-lage" data-view="lage"></section>
+    <section class="view" id="v-wetter" data-view="wetter"></section>
     <section class="view" id="v-prognose" data-view="prognose" hidden></section>
-    <section class="view" id="v-karte" data-view="karte" hidden></section>
+    <section class="view" id="v-radar" data-view="radar" hidden></section>
     <section class="view" id="v-lagebild" data-view="lagebild" hidden></section>
-    <section class="view" id="v-verlauf" data-view="verlauf" hidden></section>
-    <section class="view" id="v-quellen" data-view="quellen" hidden></section>
-    <section class="view" id="v-einstellungen" data-view="einstellungen" hidden></section>
+    <section class="view" id="v-warnungen" data-view="warnungen" hidden></section>
+    <section class="view tech" id="v-verlauf" data-view="verlauf" hidden></section>
+    <section class="view tech" id="v-quellen" data-view="quellen" hidden></section>
+    <section class="view tech" id="v-einstellungen" data-view="einstellungen" hidden></section>
   </main>
 
-  <footer class="foot">
-    <p><b>Entscheidungshilfe, kein Ersatz für lokale Kontrollen.</b> Bewertungen sind aus Messungen und Modellprognosen abgeleitet und können irren.</p>
-    <p>Daten: Deutscher Wetterdienst (DWD Open Data, CC BY 4.0) über DWD-GeoServer und Bright Sky · MET Norway (CC BY 4.0) · Open-Meteo (CC BY 4.0, falls aktiv) · Schrift: Manrope (OFL).</p>
-  </footer>
-
-  <nav class="tabbar" id="tabbar" aria-label="Bereiche (mobil)">
-    <a href="#lage" data-v="lage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8v8l9 5 9-5V8z"/><path d="M12 12v9M3 8l9 4 9-4"/></svg>Lage</a>
-    <a href="#prognose" data-v="prognose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 3 4-6 5 5"/><path d="M3 21h18"/></svg>Prognose</a>
-    <a href="#karte" data-v="karte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Karte</a>
-    <a href="#lagebild" data-v="lagebild"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Lagebild</a>
-    <a href="#mehr" data-v="mehr"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>Mehr</a>
-  </nav>
-  <div class="sheet" id="sheet" hidden>
-    <div class="sheet-card" role="dialog" aria-label="Weitere Bereiche">
-      <a href="#verlauf" data-v="verlauf">Verlauf &amp; Rückmeldungen</a>
-      <a href="#quellen" data-v="quellen">Datenquellen</a>
-      <a href="#einstellungen" data-v="einstellungen">Einstellungen</a>
-      <button type="button" class="btn ghost" id="sheet-close">Schließen</button>
-    </div>
+  <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-card" id="sheet-card"></div>
   </div>
-  <div id="tip" class="tip" role="tooltip" hidden></div>
+  <div class="tip" id="tip" hidden role="tooltip"></div>
 </body>
 </html>

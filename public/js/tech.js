@@ -1,0 +1,219 @@
+// Technische Bereiche: Verlauf (inkl. Rückmeldungen und Berichte), Datenquellen und Einstellungen.
+// Bewusst nüchtern gehalten und nur über das Menü oben rechts erreichbar.
+import { $, $$, esc, api, n1, fDmHm, fWdHm, ago, LV, LEVELS, glyph, badge, HZ, KIND, adminToken } from './util.js';
+
+const H = 3600e3;
+let S; let load; let pageHead; let warnIco;
+export function initTech(ctx) { ({ S, load, pageHead, warnIco } = ctx); }
+
+// ------------------------------------------------------------------ Ansicht: Verlauf (inkl. Rückmeldungen, Berichte)
+const OUTCOME = { occurred: 'Gefahr eingetreten', not_occurred: 'Nicht eingetreten', earlier: 'Früher eingetreten', later: 'Später eingetreten', missed: 'Nicht erkannt' };
+const NSTAT = { sent: 'gesendet', deferred: 'Nachtruhe', no_channel: 'kein Kanal', failed: 'Fehler', partial: 'teilweise' };
+export async function vVerlauf() {
+  const el = $('#v-verlauf');
+  el.innerHTML = `<div class="wrap">${pageHead('Verlauf')}<p class="mute">Lade …</p></div>`;
+  const locs = S.ov.locations.filter((l) => l.active);
+  const [fb, rp, ...dets] = await Promise.all([
+    api('/api/feedback').catch(() => null), api('/api/reports').catch(() => ({ reports: [] })),
+    ...locs.map((l) => (l.id === S.sel && S.det ? Promise.resolve(S.det) : api(`/api/location/${l.id}`).catch(() => null))),
+  ]);
+  if (S.view !== 'verlauf') return;
+  const t0 = Date.now() - 7 * 24 * H; const span = 7 * 24 * H;
+  const strip = (l, d) => {
+    const lh = d?.levelHistory || [];
+    if (!lh.length) return `<div class="strip"><span>${esc(l.name)}</span><span class="dim s">noch kein Verlauf</span></div>`;
+    const rects = lh.map((x, i) => {
+      const s = Math.max(t0, Date.parse(x.created_at)); const e = lh[i + 1] ? Date.parse(lh[i + 1].created_at) : Date.now();
+      return `<rect x="${(((s - t0) / span) * 100).toFixed(2)}%" width="${Math.max(0.15, ((e - s) / span) * 100).toFixed(2)}%" y="3" height="14" class="lv lv-${x.level}" fill="var(--c)"${x.complete ? '' : ' opacity=".35"'}/>`;
+    }).join('');
+    return `<div class="strip"><span>${esc(l.name)}</span><svg role="img" aria-label="Stufenverlauf ${esc(l.name)}, sieben Tage">${rects}</svg></div>`;
+  };
+  const canAdmin = !!adminToken() && S.ov.adminEnabled;
+  const fbForm = (type, id) => `<form class="fb" data-type="${type}" data-id="${esc(id)}"><select aria-label="Ergebnis">${Object.entries(OUTCOME).filter(([k]) => k !== 'missed').map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><input type="number" step="0.5" min="0" max="72" placeholder="± h" aria-label="Abweichung in Stunden"><input placeholder="Notiz (optional)" aria-label="Notiz" maxlength="1000"><button class="btn small" type="submit">Speichern</button></form>`;
+  const relevant = (S.hist?.changes || []).filter((c) => ['new', 'phase_change', 'escalation', 'earlier', 'more_snow', 'colder', 'official_new', 'measured', 'short_term'].includes(c.kind)).slice(0, 25);
+  const st = fb?.stats || {};
+  const days7 = Array.from({ length: 8 }, (_, i) => t0 + i * 24 * H);
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Verlauf', 'Warnstufen der letzten sieben Tage, Rückmeldungen zur Prognosequalität, Berichte und Benachrichtigungen')}
+    <div class="sec tight"><div class="strips">${locs.map((l, i) => strip(l, dets[i])).join('')}
+      <div class="strip axis"><span></span><div>${days7.map((d) => `<i>${esc(new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', weekday: 'short' }).format(new Date(d)))}</i>`).join('')}</div></div></div>
+      <p class="note">Blasse Abschnitte: Bewertung bei unvollständiger Datenlage.</p></div>
+    <div class="sec"><div class="grid">
+      <div class="c7"><div class="sec-head"><h2>Prognosequalität bewerten</h2><span class="mute">vergangene Meldungen</span></div>
+        ${canAdmin ? '' : '<p class="note">Zum Speichern von Rückmeldungen das Admin-Token unter „Einstellungen“ hinterlegen.</p>'}
+        <div class="row-list">${relevant.length ? relevant.slice(0, 8).map((c) => `<div class="row-item col"><div class="l1">${badge(c.level, KIND[c.kind] || c.kind)}<b>${esc(c.title)}</b></div><div class="dim s">${esc(S.ov.locations.find((l) => l.id === c.location_id)?.name || '')} · ${esc(fDmHm(c.created_at))}${c.payload?.start ? ` · erwartet ${esc(fWdHm(c.payload.start))}` : ''}</div>${canAdmin ? fbForm('change', c.id) : ''}</div>`).join('') : '<p class="empty">Noch keine bewertbaren Meldungen.</p>'}</div>
+        ${relevant.length > 8 ? `<details class="more"><summary>Ältere Meldungen (${relevant.length - 8})</summary><div class="row-list">${relevant.slice(8).map((c) => `<div class="row-item col"><div class="l1">${badge(c.level, KIND[c.kind] || c.kind)}<b>${esc(c.title)}</b></div><div class="dim s">${esc(S.ov.locations.find((l) => l.id === c.location_id)?.name || '')} · ${esc(fDmHm(c.created_at))}</div>${canAdmin ? fbForm('change', c.id) : ''}</div>`).join('')}</div></details>` : ''}
+        <details class="more"><summary>Nicht erkannte Gefahr melden</summary>
+          <form class="form" id="missed"><div class="fields">
+            <label class="f">Einsatzgebiet<select id="m-loc">${locs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></label>
+            <label class="f">Gefahr<select id="m-hz">${['freezing_wet', 'freezing_rain', 'snow', 'hoarfrost', 'refreeze', 'ground_frost'].map((h) => `<option value="${h}">${HZ[h]}</option>`).join('')}</select></label>
+            <label class="f">Zeitpunkt<input id="m-time" type="datetime-local"></label>
+            <label class="f grow">Notiz<input id="m-note" maxlength="1000" placeholder="z. B. Brücke glatt gegen 05:30"></label></div>
+            <div><button class="btn" type="submit"${canAdmin ? '' : ' disabled'}>Melden</button> <span class="msg" id="m-msg"></span></div></form></details>
+      </div>
+      <div class="c5"><div class="sec-head"><h2>Auswertung</h2><span class="mute">beschreibend</span></div>
+        ${Object.keys(st).length ? `<div class="scroll"><table><thead><tr><th>Gefahr</th><th class="n">Rückm.</th><th class="n">Treffer</th><th class="n">Fehlalarm</th><th class="n">Nicht erkannt</th></tr></thead><tbody>${Object.entries(st).map(([h, x]) => `<tr><td>${esc(HZ[h] || h)}</td><td class="n">${x.total}</td><td class="n">${x.hitRate === null ? '–' : `${x.hitRate} %`}</td><td class="n">${x.falseAlarmRate === null ? '–' : `${x.falseAlarmRate} %`}</td><td class="n">${x.missed}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Noch keine Rückmeldungen.</p>'}
+        <p class="note">Rückmeldungen werden nur gespeichert und ausgewertet. Warnschwellen ändern sich dadurch <b>nicht</b> – Anpassungen erfolgen bewusst unter „Einstellungen“.</p>
+        ${canAdmin ? '<button class="btn small" id="csv" type="button">Rückmeldungen als CSV</button>' : ''}</div>
+    </div></div>
+    <div class="sec"><div class="grid">
+      <div class="c6"><div class="sec-head"><h2>Lageberichte</h2></div>
+        ${rp.reports.length ? `<div class="row-list">${rp.reports.map((r) => `<details class="row-item"><summary>${badge(r.level)}<span>${esc(r.kind === 'evening' ? 'Abendbericht' : r.kind === 'morning' ? 'Morgenbericht' : 'Bericht')} · ${esc(fDmHm(r.created_at))}</span><span class="dim s end">${esc(NSTAT[r.status] || r.status || '')}</span></summary><pre class="msg-text">${esc(htmlToText(r.text))}</pre></details>`).join('')}</div>` : '<p class="empty">Noch keine Berichte erstellt.</p>'}</div>
+      <div class="c6"><div class="sec-head"><h2>Benachrichtigungen</h2></div>
+        ${S.hist.notifications.length ? `<div class="row-list">${S.hist.notifications.slice(0, 12).map((x) => `<details class="row-item"><summary>${badge(x.level)}<span>${esc(fDmHm(x.created_at))} · ${esc(htmlToText(x.text).split('\n')[0].slice(0, 64))}</span><span class="dim s end">${esc(NSTAT[x.status] || x.status)}</span></summary><pre class="msg-text">${esc(htmlToText(x.text))}</pre>${x.error ? `<p class="msg err">${esc(x.error)}</p>` : ''}</details>`).join('')}</div>` : '<p class="empty">Noch keine Benachrichtigungen.</p>'}</div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Amtliche Warnungen</h2><span class="mute">${esc(S.det?.location?.name || '')} · letzte 30</span></div>
+      ${(S.det?.warningHistory || []).length ? `<div class="scroll"><table class="stack"><thead><tr><th>Ereignis</th><th>Gültig</th><th>Stufe</th><th>Erstmals</th><th>Beendet</th>${canAdmin ? '<th>Rückmeldung</th>' : ''}</tr></thead><tbody>${S.det.warningHistory.map((w) => `<tr><td data-l="Ereignis">${esc(w.event)}</td><td data-l="Gültig">${esc(fDmHm(w.onset))} – ${w.expires ? esc(fDmHm(w.expires)) : 'offen'}</td><td data-l="Stufe">${badge(w.level)}</td><td data-l="Erstmals">${esc(fDmHm(w.first_seen))}</td><td data-l="Beendet">${w.ended_at ? esc(fDmHm(w.ended_at)) : 'aktiv'}</td>${canAdmin ? `<td data-l="Rückmeldung">${fbForm('warning', w.id)}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="empty">Keine Warnungen erfasst.</p>'}</div>
+  </div>`;
+  $$('form.fb', el).forEach((f) => f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const [sel, off, note] = f.querySelectorAll('select, input');
+    try {
+      await api('/api/admin/feedback', { method: 'POST', body: JSON.stringify({ refType: f.dataset.type, refId: f.dataset.id, outcome: sel.value, offsetHours: off.value ? Number(off.value) : undefined, note: note.value || undefined }) });
+      f.innerHTML = `<span class="msg ok">Gespeichert: ${esc(OUTCOME[sel.value])}</span>`;
+    } catch (e) { f.querySelector('.msg')?.remove(); f.insertAdjacentHTML('beforeend', `<span class="msg err">${esc(e.message)}</span>`); }
+  }));
+  $('#missed', el)?.addEventListener('submit', async (ev) => {
+    ev.preventDefault(); const m = $('#m-msg', el);
+    try {
+      await api('/api/admin/feedback', { method: 'POST', body: JSON.stringify({ refType: 'free', outcome: 'missed', locationId: Number($('#m-loc', el).value), hazard: $('#m-hz', el).value, time: $('#m-time', el).value ? new Date($('#m-time', el).value).toISOString() : undefined, note: $('#m-note', el).value || undefined }) });
+      m.className = 'msg ok'; m.textContent = 'Gespeichert.';
+    } catch (e) { m.className = 'msg err'; m.textContent = e.message; }
+  });
+  $('#csv', el)?.addEventListener('click', async () => {
+    try { const b = await api('/api/admin/feedback.csv'); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = 'rueckmeldungen.csv'; x.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); } catch (e) { alert(e.message); }
+  });
+}
+export function htmlToText(s) {
+  return String(s || '').replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+}
+
+// ------------------------------------------------------------------ Ansicht: Quellen
+const SRC = { warnings: 'DWD-Warnungen', observations: 'DWD-Stationsmessung', radar: 'DWD-Radar am Ort', models: 'Open-Meteo Modelle', mosmix: 'DWD MOSMIX', mosmix_kmz: 'MOSMIX direkt (KMZ)', metno: 'MET Norway', region_radar: 'Radarbild Region', regionRadar: 'Radarbild Region', map_warnings: 'Warngebiete Karte', mapWarnings: 'Warngebiete Karte', autobahn: 'Autobahn GmbH' };
+export async function vQuellen() {
+  const el = $('#v-quellen');
+  el.innerHTML = `<div class="wrap">${pageHead('Datenquellen')}<p class="mute">Lade …</p></div>`;
+  let s;
+  try { s = await api('/api/sources'); } catch (e) { el.innerHTML = `<div class="wrap">${pageHead('Datenquellen')}<div class="alert page-alert">${warnIco}<div><b>Nicht abrufbar</b>${esc(e.message)}</div></div></div>`; return; }
+  if (S.view !== 'quellen') return;
+  const plan = s.plan; const locs = S.ov.locations.filter((l) => l.active);
+  const vClass = (v) => (String(v).startsWith('live') ? 'ok' : v === 'nicht verfügbar' ? 'no' : '');
+  const ver = (id) => { const v = s.verification[id] || 'noch nicht verifiziert'; return `<span class="verif ${vClass(v)}"><i></i>${esc(v)}</span>`; };
+  const perLoc = ['warnings', 'observations', 'radar', 'mosmix', 'mosmix_kmz', 'metno', 'models'].filter((x) => s.status.some((r) => r.source === x));
+  const cell = (src, l) => {
+    const r = s.status.find((x) => x.source === src && x.location_id === l.id);
+    if (!r) return '<span class="cell-dot never" title="noch kein Abruf"><span class="sr">noch kein Abruf</span></span>';
+    const t = `${r.last_success ? `zuletzt erfolgreich ${fDmHm(r.last_success)}` : 'nie erfolgreich'}${r.last_error ? ` – ${r.last_error}` : ''}`;
+    return `<span class="cell-dot ${r.stale ? 'stale' : ''}" title="${esc(t)}"><span class="sr">${r.stale ? 'veraltet' : 'aktuell'}</span></span>`;
+  };
+  const glob = s.status.filter((r) => r.location_id === 0);
+  const modeName = { off: 'Kostenloser Basisbetrieb', commercial: 'Erweiterung: Open-Meteo mit Schlüssel', noncommercial: 'Open-Meteo ohne Schlüssel – nur Test' }[plan.mode] || plan.mode;
+  const lc = s.lastCheck;
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Datenquellen', 'Betriebsart, Prüfstatus und Aktualität')}
+    <div class="sec tight"><div class="grid">
+      <div class="c7"><div class="sec-head"><h2>${esc(modeName)}</h2><span class="mute">Hauptprognose: ${esc(SRC[plan.primary] || plan.primary)}</span></div>
+        <div class="row-list">${plan.active.map((x) => `<div class="row-item"><div><b>${esc(x.name)}</b><div class="dim s">${esc(x.licence)}</div></div><span class="end">${ver(x.id)}</span></div>`).join('')}</div>
+        ${plan.limits.length ? `<h3 class="sub-h">Einschränkungen dieser Betriebsart</h3><ul class="limits">${plan.limits.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>
+      <div class="c5"><div class="sec-head"><h2>Letzte Produktivprüfung</h2></div>
+        ${lc ? `<p class="s mute">${esc(fDmHm(lc.checkedAt))}${lc.independence ? ` · ${esc(lc.independence)}` : ''}</p><div class="row-list">${Object.entries(lc.sources || {}).map(([k, v]) => `<div class="row-item"><span>${esc(v.name || SRC[k] || k)}</span><span class="end"><span class="verif ${vClass(v.status)}"><i></i>${esc(v.status)}</span></span></div>`).join('')}</div>` : '<p class="mute">Noch nicht durchgeführt. Auf dem Server ausführen: <code>npm run check-sources</code> – das Ergebnis erscheint hier.</p>'}
+        <p class="note">„live verifiziert“: im Betrieb erfolgreich abgerufen und verarbeitet · „nicht verfügbar“: bisher nur Fehler · „noch nicht verifiziert“: noch kein Abruf.</p></div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Aktualität je Einsatzgebiet</h2><span class="mute">● aktuell · ◌ veraltet · ┄ noch nie</span></div>
+      <div class="scroll"><table class="matrix"><thead><tr><th>Quelle</th><th>Prüfstatus</th>${locs.map((l) => `<th>${esc(l.name)}</th>`).join('')}</tr></thead><tbody>
+      ${perLoc.map((src) => `<tr><td>${esc(SRC[src] || src)}</td><td>${ver(src)}</td>${locs.map((l) => `<td>${cell(src, l)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+    <div class="sec"><div class="sec-head"><h2>Regionale Quellen und Nachrichten</h2></div>
+      <div class="scroll"><table class="stack"><thead><tr><th>Quelle</th><th>Zustand</th><th>Letzter Erfolg</th><th class="n">Fehler in Folge</th><th>Letzter Fehler</th></tr></thead><tbody>
+      ${glob.map((r) => `<tr><td data-l="Quelle">${esc(SRC[r.source] || s.feeds.find((f) => `news:${f.id}` === r.source)?.name || r.source)}</td><td data-l="Zustand">${r.stale ? '<span class="tag warn">veraltet</span>' : '<span class="tag">aktuell</span>'}</td><td data-l="Letzter Erfolg">${r.last_success ? esc(ago(r.last_success)) : 'nie'}</td><td class="n" data-l="Fehler in Folge">${r.consecutive_failures}</td><td class="s" data-l="Letzter Fehler">${esc(r.last_error || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Noch keine Abrufe.</td></tr>'}</tbody></table></div></div>
+    <div class="sec"><details class="more"><summary>Modellkatalog</summary><div class="scroll"><table class="stack"><thead><tr><th>Modell</th><th>Anbieter</th><th>Familie</th><th>Auflösung</th><th>Reichweite</th></tr></thead><tbody>${Object.entries(s.models).map(([id, m]) => `<tr><td data-l="Modell">${esc(m.label)} <span class="dim">${esc(id)}</span></td><td data-l="Anbieter">${esc(m.provider)}</td><td data-l="Familie">${esc(s.families[m.family] || m.family)}</td><td data-l="Auflösung">${esc(m.res)}</td><td data-l="Reichweite">${esc(m.range)}</td></tr>`).join('')}</tbody></table></div></details>
+      <p class="note">Quellen: Deutscher Wetterdienst (DWD Open Data, CC BY 4.0) – Warnungen, Messungen, Radar, MOSMIX; Bright Sky (brightsky.dev); MET Norway (CC BY 4.0); Open-Meteo.com (CC BY 4.0, gewerblich nur mit Schlüssel); Autobahn GmbH des Bundes; OpenStreetMap Nominatim (ODbL) für die Ortssuche; Nachrichten nur als Überschrift mit Link zur Originalquelle.</p></div>
+  </div>`;
+}
+
+// ------------------------------------------------------------------ Ansicht: Einstellungen
+export function vSettings() {
+  const el = $('#v-einstellungen'); const o = S.ov; const s = o.settings;
+  const lvOpt = (sel, from = 0) => LEVELS.slice(from).map((l) => `<option value="${l}"${l === sel ? ' selected' : ''}>${LV[l].name}</option>`).join('');
+  const hh = (v) => Array.from({ length: 24 }, (_, i) => `<option value="${i}"${i === v ? ' selected' : ''}>${String(i).padStart(2, '0')}:00</option>`).join('');
+  const numF = (id, label, v, step = 1) => `<label class="f">${label}<input id="${id}" type="number" step="${step}" value="${esc(v)}" inputmode="decimal"></label>`;
+  el.innerHTML = `<div class="wrap">
+    ${pageHead('Einstellungen', 'Änderungen erfordern das Admin-Token')}
+    <div class="sec tight"><div class="grid">
+      <div class="c6"><div class="sec-head"><h2>Zugang</h2></div>
+        ${o.adminEnabled ? '' : `<div class="alert page-alert">${warnIco}<div><b>Verwaltung gesperrt</b>Auf dem Server ist kein ADMIN_TOKEN (mindestens 16 Zeichen) gesetzt.</div></div>`}
+        <div class="form"><label class="f">Admin-Token (nur in diesem Browser gespeichert)<input type="password" id="tok" value="${esc(adminToken())}" autocomplete="off"></label>
+        <div><button class="btn" id="tok-save" type="button">Speichern</button> <span class="msg" id="tok-msg"></span></div></div></div>
+      <div class="c6"><div class="sec-head"><h2>Zustellung</h2></div>
+        <dl class="kv"><dt>Telegram</dt><dd>${o.channels.telegram ? 'eingerichtet' : '<b>nicht eingerichtet</b>'}</dd><dt>ntfy</dt><dd>${o.channels.ntfy ? 'eingerichtet' : 'nicht eingerichtet'}</dd><dt>KI-Auswertung Meldungen</dt><dd>${o.ai ? 'aktiv' : 'aus'}</dd></dl>
+        <p class="note">Empfänger und Zugangsdaten liegen ausschließlich serverseitig in Umgebungsvariablen. Damit nächtliche Warnungen ankommen, den Telegram-Chat im „Nicht stören“-Modus des Telefons als Ausnahme zulassen.</p>
+        <div><button class="btn" id="t-send" type="button">Testnachricht senden</button> <span class="msg" id="t-msg"></span></div></div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Einsatzgebiete</h2><span class="mute">per Name, Postleitzahl oder Koordinaten</span></div>
+      <div class="row-list">${o.locations.map((l) => `<div class="row-item">${l.active ? glyph(l.level || 'none') : '<span class="glyph"></span>'}<div><b>${esc(l.name)}</b>${l.active ? '' : ' <span class="tag">inaktiv</span>'}<div class="dim s">${esc(l.postcode || '')} ${n1(l.lat, 4)}, ${n1(l.lon, 4)}</div></div>
+        <span class="end btns"><button class="btn small" data-act="${l.id}" data-on="${l.active ? 0 : 1}" type="button">${l.active ? 'Deaktivieren' : 'Aktivieren'}</button><button class="btn small ghost" data-del="${l.id}" type="button">Löschen</button></span></div>`).join('')}</div>
+      <div class="form add-loc"><div class="fields"><label class="f grow">Suche<input id="q" placeholder="z. B. Cremlingen, 38162 oder 52.21, 10.66"></label><button class="btn" id="q-go" type="button">Suchen</button></div>
+        <div id="q-res" class="fields"></div>
+        <div class="fields"><label class="f grow">Name<input id="nl-name"></label><label class="f">Breite<input id="nl-lat" inputmode="decimal"></label><label class="f">Länge<input id="nl-lon" inputmode="decimal"></label><button class="btn primary" id="nl-add" type="button">Hinzufügen</button></div>
+        <span class="msg" id="loc-msg"></span></div></div>
+    <div class="sec"><div class="grid">
+      <div class="c6"><div class="sec-head"><h2>Benachrichtigung</h2></div><div class="form">
+        <div class="fields"><label class="f">Melden ab<select id="s-min">${lvOpt(s.notifyMinLevel, 1)}</select></label></div>
+        <fieldset><legend>Bei Gelb trotzdem melden für</legend><div class="fields">${['snow', 'freezing_rain', 'freezing_wet', 'hoarfrost', 'refreeze', 'ground_frost'].map((h) => `<label class="check"><input type="checkbox" class="s-y" value="${h}"${s.notifyYellowHazards.includes(h) ? ' checked' : ''}>${HZ[h]}</label>`).join('')}</div></fieldset>
+        <fieldset><legend>Nachtruhe</legend><label class="check"><input type="checkbox" id="s-q"${s.quietHours.enabled ? ' checked' : ''}>Nachtruhe aktivieren</label>
+          <div class="fields"><label class="f">von<select id="s-qs">${hh(s.quietHours.start)}</select></label><label class="f">bis<select id="s-qe">${hh(s.quietHours.end)}</select></label><label class="f">nachts sofort ab<select id="s-night">${lvOpt(s.nightMinLevel, 2)}</select></label></div>
+          <p class="note">Standard: aus. Auch bei aktiver Nachtruhe werden Orange und Rot sowie Verschiebungen des möglichen Einsatzzeitpunkts sofort zugestellt; übrige Meldungen folgen gesammelt am Morgen.</p></fieldset>
+      </div></div>
+      <div class="c6"><div class="sec-head"><h2>Lageberichte</h2></div><div class="form">
+        <div class="fields"><label class="check"><input type="checkbox" id="r-ev"${s.eveningReport.enabled ? ' checked' : ''}>Abendbericht</label><label class="f">Uhrzeit<input type="time" id="r-evt" value="${esc(s.eveningReport.time)}"></label></div>
+        <div class="fields"><label class="check"><input type="checkbox" id="r-mo"${s.morningReport.enabled ? ' checked' : ''}>Morgenbericht</label><label class="f">Uhrzeit<input type="time" id="r-mot" value="${esc(s.morningReport.time)}"></label></div>
+        <p class="note">Abend: Ausblick auf die Nacht (ca. 16 h). Morgen: Ausblick auf den Tag (ca. 12 h). Inhalt: Wetterlage, Gefahren, Beginn, Unsicherheit, Meldungen, mögliche Vorbereitung.</p>
+        <div class="fields"><button class="btn small" id="r-prev" type="button">Vorschau erzeugen</button><button class="btn small" id="r-send" type="button">Jetzt senden</button></div>
+        <pre class="msg-text" id="r-out" hidden></pre></div></div>
+    </div></div>
+    <div class="sec"><div class="sec-head"><h2>Warnschwellen</h2><span class="mute">gelten ab der nächsten Bewertung</span></div><div class="form">
+      <div class="fields">
+        ${numF('s-so', 'Schnee Orange ab cm/24 h', s.snowOrangeCm24h, 0.1)}${numF('s-sr', 'Schnee Rot ab cm/12 h', s.snowRedCm12h, 0.1)}${numF('s-fr', 'Frostkritisch ab °C', s.frostThresholdC, 0.1)}
+        ${numF('s-cd', 'Wiederholsperre h', s.cooldownHours)}${numF('s-eh', 'Früherer Beginn ab h', s.earlierStartHours)}${numF('s-si', 'Mehr Schnee ab cm', s.snowIncreaseCm, 0.1)}${numF('s-td', 'Kälter ab K', s.tempDropK, 0.1)}
+      </div>
+      <div><button class="btn primary" id="s-save" type="button">Einstellungen speichern</button> <span class="msg" id="s-msg"></span></div>
+    </div></div>
+  </div>`;
+  const msg = (id, text, kind) => { const m = $(id, el); m.textContent = text; m.className = `msg ${kind || ''}`; };
+  $('#tok-save', el).onclick = () => { try { localStorage.setItem('wd-admin-token', $('#tok', el).value.trim()); msg('#tok-msg', 'Gespeichert.', 'ok'); } catch { msg('#tok-msg', 'Speichern nicht möglich.', 'err'); } };
+  $('#t-send', el).onclick = async () => { try { const r = await api('/api/admin/test-notification', { method: 'POST' }); msg('#t-msg', r.status === 'sent' ? 'Testnachricht gesendet.' : `Status: ${r.status}`, r.status === 'sent' ? 'ok' : 'err'); } catch (e) { msg('#t-msg', e.message, 'err'); } };
+  $('#q-go', el).onclick = async () => {
+    try {
+      const r = await api(`/api/admin/geocode?q=${encodeURIComponent($('#q', el).value)}`);
+      $('#q-res', el).innerHTML = r.results.map((x, i) => `<button class="btn small" data-g="${i}" type="button">${esc(x.name)} <span class="dim">${esc(x.admin || '')} ${esc(x.postcode || '')}</span></button>`).join('') || '<span class="mute">Nichts gefunden.</span>';
+      $$('[data-g]', el).forEach((b) => { b.onclick = () => { const g = r.results[b.dataset.g]; $('#nl-name', el).value = g.name; $('#nl-lat', el).value = g.lat; $('#nl-lon', el).value = g.lon; }; });
+    } catch (e) { msg('#loc-msg', e.message, 'err'); }
+  };
+  $('#nl-add', el).onclick = async () => {
+    try {
+      await api('/api/admin/locations', { method: 'POST', body: JSON.stringify({ name: $('#nl-name', el).value, lat: Number($('#nl-lat', el).value.replace(',', '.')), lon: Number($('#nl-lon', el).value.replace(',', '.')) }) });
+      await load(); msg('#loc-msg', 'Angelegt – Daten werden abgerufen.', 'ok');
+    } catch (e) { msg('#loc-msg', e.message, 'err'); }
+  };
+  $$('[data-act]', el).forEach((b) => { b.onclick = async () => { try { await api(`/api/admin/locations/${b.dataset.act}`, { method: 'PATCH', body: JSON.stringify({ active: b.dataset.on === '1' }) }); await load(); } catch (e) { msg('#loc-msg', e.message, 'err'); } }; });
+  $$('[data-del]', el).forEach((b) => { b.onclick = async () => { if (!confirm('Einsatzgebiet wirklich löschen?')) return; try { await api(`/api/admin/locations/${b.dataset.del}`, { method: 'DELETE' }); await load(); } catch (e) { msg('#loc-msg', e.message, 'err'); } }; });
+  const body = () => {
+    const v = (id) => Number($(id, el).value);
+    return {
+      notifyMinLevel: $('#s-min', el).value, nightMinLevel: $('#s-night', el).value,
+      quietHours: { enabled: $('#s-q', el).checked, start: v('#s-qs'), end: v('#s-qe') },
+      notifyYellowHazards: $$('.s-y:checked', el).map((c) => c.value),
+      eveningReport: { enabled: $('#r-ev', el).checked, time: $('#r-evt', el).value || '17:00' },
+      morningReport: { enabled: $('#r-mo', el).checked, time: $('#r-mot', el).value || '04:00' },
+      snowOrangeCm24h: v('#s-so'), snowRedCm12h: v('#s-sr'), frostThresholdC: v('#s-fr'), cooldownHours: v('#s-cd'),
+      earlierStartHours: v('#s-eh'), snowIncreaseCm: v('#s-si'), tempDropK: v('#s-td'),
+    };
+  };
+  $('#s-save', el).onclick = async () => { try { S.ov.settings = await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify(body()) }); msg('#s-msg', 'Gespeichert.', 'ok'); } catch (e) { msg('#s-msg', e.message, 'err'); } };
+  const report = async (send) => {
+    const out = $('#r-out', el); out.hidden = false; out.textContent = 'Erzeuge …';
+    const kind = new Date().getHours() < 12 ? 'morning' : 'evening';
+    try { const r = await api(`/api/admin/report/${kind}`, { method: 'POST', body: JSON.stringify({ send }) }); out.textContent = htmlToText(r.text); } catch (e) { out.textContent = e.message; }
+  };
+  $('#r-prev', el).onclick = () => report(false);
+  $('#r-send', el).onclick = () => report(true);
+}

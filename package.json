@@ -11,12 +11,17 @@
     "start": "node --disable-warning=ExperimentalWarning src/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "demo": "node --disable-warning=ExperimentalWarning scripts/demo.js",
-    "check-sources": "node --disable-warning=ExperimentalWarning scripts/check-sources.js"
+    "check-sources": "node --disable-warning=ExperimentalWarning scripts/check-sources.js",
+    "map:fetch": "node scripts/fetch-map.mjs",
+    "map:style": "node scripts/build-map-style.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
     "fast-xml-parser": "^4.5.0"
   },
   "license": "UNLICENSED",
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "@protomaps/basemaps": "^5.7.2"
+  }
 }
