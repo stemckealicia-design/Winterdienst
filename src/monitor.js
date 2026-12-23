@@ -14,6 +14,7 @@ import { analyzeNews, aiEnabled } from './sources/newsAi.js';
 import { assess } from './engine/risk.js';
 import { detectChanges } from './engine/changes.js';
 import { processChanges, flushDeferred, notifySystem } from './notify/notifier.js';
+import { channelsConfigured } from './notify/channels.js';
 import { fetchWithRetry } from './http.js';
 
 const SOURCE_LABEL = {
@@ -336,8 +337,15 @@ export async function jobHealth() {
       const rows = db.listSourceStatus().filter((r) => r.source === s && activeIds.has(r.location_id));
       return rows.length && rows.some((r) => !r.last_success || now - Date.parse(r.last_success) > staleAfter[s] * 60e3);
     });
-    const body = stale.length ? `Veraltete Daten: ${stale.map((s) => SOURCE_LABEL[s] || s).join(', ')}` : 'OK';
-    try { await fetchWithRetry(config.healthcheckPingUrl + (stale.length ? '/fail' : ''), { method: 'POST', body, retries: 1, timeoutMs: 10000 }); } catch { /* ignorieren */ }
+    const problems = stale.map((s) => `Veraltete Daten: ${SOURCE_LABEL[s] || s}`);
+    // Zustellung prüfen: ohne erreichbaren Empfänger kämen Warnungen nirgends an
+    const ch = channelsConfigured();
+    if (!ch.telegram && !ch.ntfy) {
+      const devices = ch.pushReady ? db.pushDevices() : [];
+      if (!devices.length) problems.push('Kein Gerät für Push angemeldet');
+      else if (devices.every((d) => d.fail_count >= 3)) problems.push('Push-Zustellung an alle Geräte gestört');
+    }
+    try { await fetchWithRetry(config.healthcheckPingUrl + (problems.length ? '/fail' : ''), { method: 'POST', body: problems.join('; ') || 'OK', retries: 1, timeoutMs: 10000 }); } catch { /* ignorieren */ }
   }
 }
 

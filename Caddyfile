@@ -1,5 +1,7 @@
-# Die Domain kommt aus DOMAIN in .env. Caddy besorgt und erneuert das HTTPS-Zertifikat automatisch (Let's Encrypt).
+# Die Domain kommt aus DOMAIN in .env. Caddy besorgt und erneuert das HTTPS-Zertifikat automatisch (Let's Encrypt)
+# und leitet http:// auf https:// um.
 {$DOMAIN} {
   encode gzip
+  header Strict-Transport-Security "max-age=31536000"
   reverse_proxy winterdienst:8080
 }

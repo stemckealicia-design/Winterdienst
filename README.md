@@ -94,6 +94,7 @@ Die Regeln werden stündlich je Modellfamilie geprüft.
 - **iPhone/iPad:** Push funktioniert ab iOS 16.4 nur für die **zum Home-Bildschirm hinzugefügte** App (Safari → Teilen → „Zum Home-Bildschirm“) und nur über HTTPS.
 - **Android:** Chrome, Edge oder Firefox; „App installieren“ wird empfohlen, ist aber nicht zwingend.
 - Ein Gerät wird nur mit dem Admin-Token angemeldet. Abgemeldete oder ungültige Geräte entfernt der Server selbst.
+- Verschlüsselung (RFC 8291) und Server-Signatur (VAPID, RFC 8292) übernimmt die etablierte Bibliothek **web-push**; der Server prüft zusätzlich, dass nur echte Push-Dienste (Apple, Google, Mozilla, Microsoft) als Empfänger gespeichert werden.
 - ⚠️ „Nicht stören“, Fokus-Modi und Energiesparfunktionen können Mitteilungen unterdrücken. Für nächtliche Warnungen die App als **Ausnahme** zulassen. Web-Apps dürfen auf iOS keine „kritischen Hinweise“ auslösen, die den Stumm-Modus durchbrechen.
 
 ### Wann wird gemeldet? (Standard, im Dashboard einstellbar)
@@ -159,9 +160,9 @@ docker compose exec winterdienst npm run map:fetch    # ohne Docker: npm run map
 ### 4. Totmann-Schalter (Ausfall des ganzen Servers)
 Fällt der Server komplett aus, kann er selbst nichts mehr melden. Deshalb:
 1. Kostenlosen Check bei z. B. **healthchecks.io** anlegen (Periode 5 min, Karenz 15 min). Die Ping-URL als `HEALTHCHECK_PING_URL` eintragen.
-2. Die Benachrichtigung von healthchecks.io auf E-Mail (oder die healthchecks.io-App) stellen – unabhängig vom eigenen Server.
+2. healthchecks.io meldet über einen **eigenen** Weg: die kostenlose **ntfy**-App (Priorität „urgent“, als Ausnahme von „Nicht stören“) und zusätzlich E-Mail – unabhängig vom eigenen Server.
 
-Die App pingt alle 5 Minuten. Sind Daten einer kritischen Quelle (Warnungen, Messung, Hauptprognose) veraltet, sendet sie einen `/fail`-Ping mit der betroffenen Quelle. Alternativ kann ein Uptime-Monitor `GET /healthz` abfragen: Er antwortet mit 200 bzw. 503, wenn Warnungen oder Modelle veraltet sind.
+Die App pingt alle 5 Minuten. Sie sendet einen `/fail`-Ping mit Begründung, wenn Daten einer kritischen Quelle (Warnungen, Messung, Hauptprognose) veraltet sind oder wenn Push-Meldungen kein Gerät erreichen können. Alternativ kann ein Uptime-Monitor `GET /healthz` abfragen: Er antwortet mit 200 bzw. 503, wenn Warnungen oder Modelle veraltet sind.
 
 ### 5. Orte verwalten
 - Im Dashboard unter **Einstellungen** einmalig das Admin-Token eingeben. Es wird nur lokal im Browser gespeichert.
@@ -180,8 +181,9 @@ Die App pingt alle 5 Minuten. Sind Daten einer kritischen Quelle (Warnungen, Mes
 | Server | Hetzner Cloud CX23 (Empfehlung) oder vorhandener Raspberry Pi bzw. NAS mit Docker | ca. 6 € netto (ca. 7,10 € brutto)/Monat – Preis vor Buchung prüfen |
 | Adresse + HTTPS | kostenloser DuckDNS-Name oder eigene Domain; Zertifikat automatisch über Caddy/Let's Encrypt | 0 € bzw. ca. 1 €/Monat |
 | DWD (WFS, MOSMIX, Bright Sky), MET Norway | Open Data | 0 € |
-| Web Push, healthchecks.io, UptimeRobot | kostenlos | 0 € |
-| **Summe Basisbetrieb** | | **ca. 6–7 €/Monat** |
+| Web Push, healthchecks.io, ntfy, UptimeRobot | kostenlos | 0 € |
+| Sicherung außer Haus | Backblaze B2 (EU), bis 10 GB kostenlos | 0 € |
+| **Summe Basisbetrieb** | | **ca. 7,10 € brutto/Monat** |
 | Optional: Open-Meteo-API-Abo | Multi-Modell-Vergleich | laut Anbieter ab ca. 29 €/Monat – vor Abschluss prüfen |
 | Optional: KI-Auswertung der Meldungen | Anthropic Claude API, ein gebündelter Aufruf nur bei neuen relevanten Meldungen | im Winter etwa 3–10 €/Monat |
 
@@ -193,7 +195,8 @@ Die App pingt alle 5 Minuten. Sind Daten einer kritischen Quelle (Warnungen, Mes
 - **Geheimnisse** (Tokens, Chat-IDs, API-Schlüssel) liegen ausschließlich in Umgebungsvariablen. Sie werden nie an den Browser ausgeliefert und nie gespeichert.
 - **Verwaltung:**
   - Admin-API nur mit `Authorization: Bearer <ADMIN_TOKEN>`, verglichen in konstanter Zeit.
-  - Sperre nach 5 Fehlversuchen.
+  - Sperre nach 5 Fehlversuchen je Absender (15 min) und höchstens 30 Fehlversuche je Stunde insgesamt; der Absender wird hinter dem eigenen Proxy korrekt erkannt.
+  - Geräteanmeldung für Push, Testnachricht, Sicherungs-Download und alle Änderungen nur mit Token.
   - Ohne Token ist die Verwaltung deaktiviert.
 - **Dashboard:** optional HTTP-Basic-Auth (`DASHBOARD_PASSWORD`), im Betrieb **empfohlen**.
 - **Browser-Schutz:**
@@ -202,7 +205,8 @@ Die App pingt alle 5 Minuten. Sind Daten einer kritischen Quelle (Warnungen, Mes
 - **Nachrichteninhalte** gelten als externe Daten.
   - Die KI-Auswertung erhält sie als JSON-Daten mit der Anweisung, darin enthaltene Anweisungen zu ignorieren.
   - Das Ergebnis ist strukturiert (JSON-Schema) und beeinflusst die Warnstufe nie.
-- Der Server lauscht im Docker-Setup nur lokal; öffentlich ist er ausschließlich über HTTPS (Caddy) erreichbar.
+- Der Server lauscht im Docker-Setup nur lokal; öffentlich ist er ausschließlich über HTTPS (Caddy, mit HSTS) erreichbar. Firewall nur für SSH/HTTP/HTTPS, fail2ban gegen SSH-Passwortraten.
+- **Sicherung:** täglich auf dem Server (7 Tage) und außer Haus in einem privaten S3-Bucket (7 Tage + 12 Monatsstände), überwacht durch einen eigenen healthchecks.io-Check. Zusätzlich Download in den Einstellungen.
 
 ---
 
@@ -210,7 +214,7 @@ Die App pingt alle 5 Minuten. Sind Daten einer kritischen Quelle (Warnungen, Mes
 
 ```bash
 npm install
-npm test              # 50 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
+npm test              # 59 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
 npm run demo          # Dashboard mit SIMULIERTEN Daten (DEMO-Banner), ohne Internet
 DEMO_SCENARIO=ice npm run demo   # Szenarien: calm, snow, ice, night, outage; DEMO_FREE=1 = kostenloser Betrieb
 npm run check-sources # Live-Prüfung aller Quellen (siehe docs/produktivpruefung.md)
@@ -238,7 +242,7 @@ public/              Dashboard (PWA): app.js steuert; js/ wx (Texte, Icons), rad
   vendor/            MapLibre GL und PMTiles (BSD-3), lokal ausgeliefert
   map/               Kartenstile und Schriften (Noto Sans, OFL)
 scripts/             demo, check-sources, map:fetch (Kartendaten), map:style (Kartenstil), push:keys (VAPID), backup
-deploy/              cloud-init.yaml (Ersteinrichtung), install.sh, update.sh
+deploy/              cloud-init.yaml (Ersteinrichtung), install.sh, update.sh, backup.sh (Sicherung inkl. außer Haus)
 docs/                Quellenmatrix, Deployment, Straßenwetter, Produktivprüfung
 test/                Tests
 ```

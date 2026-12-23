@@ -164,6 +164,9 @@ export const nowIso = () => new Date().toISOString();
 const parse = (s, d = null) => { try { return JSON.parse(s); } catch { return d; } };
 
 // ---------- Orte ----------
+// Konsistente Kopie der Datenbank (auch im laufenden Betrieb), z. B. für den Download einer Sicherung
+export function backupTo(file) { db.exec(`VACUUM INTO '${String(file).replace(/'/g, "''")}'`); }
+
 export function listLocations({ activeOnly = false } = {}) {
   const rows = db.prepare(`SELECT * FROM locations ${activeOnly ? 'WHERE active = 1' : ''} ORDER BY id`).all();
   return rows.map((r) => ({ ...r, active: !!r.active, meta: parse(r.meta, {}) }));

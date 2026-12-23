@@ -177,6 +177,9 @@ export function vSettings() {
         ${numF('s-cd', 'Wiederholsperre h', s.cooldownHours)}${numF('s-eh', 'Früherer Beginn ab h', s.earlierStartHours)}${numF('s-si', 'Mehr Schnee ab cm', s.snowIncreaseCm, 0.1)}${numF('s-td', 'Kälter ab K', s.tempDropK, 0.1)}
       </div>
       <div><button class="btn primary" id="s-save" type="button">Einstellungen speichern</button> <span class="msg" id="s-msg"></span></div>
+      <div class="sec-head" style="margin-top:28px"><h2>Datensicherung</h2></div>
+      <p class="note">Der Server sichert täglich. Zusätzlich von Zeit zu Zeit (z. B. monatlich) eine Kopie herunterladen und außerhalb des Servers aufbewahren: Einsatzgebiete, Einstellungen, Verlauf und Rückmeldungen.</p>
+      <div><button class="btn" id="b-dl" type="button">Sicherung herunterladen</button> <span class="msg" id="b-msg"></span></div>
     </div></div>
   </div>`;
   const msg = (id, text, kind) => { const m = $(id, el); m.textContent = text; m.className = `msg ${kind || ''}`; };
@@ -184,6 +187,9 @@ export function vSettings() {
   const TS = { sent: 'Testnachricht gesendet – sie sollte in wenigen Sekunden erscheinen.', no_channel: 'Kein Empfänger: zuerst Push auf einem Gerät aktivieren.', failed: 'Versand fehlgeschlagen – Details unter Verlauf.' };
   $('#t-send', el).onclick = async () => { try { const r = await api('/api/admin/test-notification', { method: 'POST' }); msg('#t-msg', TS[r.status] || `Status: ${r.status}`, r.status === 'sent' ? 'ok' : 'err'); } catch (e) { msg('#t-msg', e.message, 'err'); } };
   setupPush(el, o, msg);
+  $('#b-dl', el).onclick = async () => {
+    try { const b = await api('/api/admin/backup'); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = `winterdienst-${new Date().toISOString().slice(0, 10)}.db`; x.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); msg('#b-msg', 'Sicherung heruntergeladen.', 'ok'); } catch (e) { msg('#b-msg', e.message, 'err'); }
+  };
   $('#q-go', el).onclick = async () => {
     try {
       const r = await api(`/api/admin/geocode?q=${encodeURIComponent($('#q', el).value)}`);

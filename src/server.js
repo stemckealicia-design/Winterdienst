@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { config, LEVEL_LABEL, staleAfter, intervals } from './config.js';
 import * as db from './db.js';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { geocode } from './sources/geocode.js';
 import { DEFAULT_FEEDS, AUTOBAHN_ROADS } from './sources/news.js';
 import { MODEL_CATALOG, FAMILY_LABEL } from './sources/models.js';
@@ -47,15 +48,31 @@ function dashboardAuth(req) {
   return safeEq(u, config.dashboardUser) && safeEq(p.join(':'), config.dashboardPassword);
 }
 
-function adminAuth(req) {
-  const ip = req.socket.remoteAddress;
+// Absender-IP: hinter dem eigenen Reverse-Proxy (Caddy, privates Netz) zählt dessen X-Forwarded-For,
+// sonst die Verbindungsadresse. Caddy überschreibt X-Forwarded-For von außen, es ist daher nicht fälschbar.
+const PRIVATE = /^(127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|::1$|::ffff:(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))\.|f[cd])/i;
+export function clientIp(req) {
+  const peer = req.socket.remoteAddress || '';
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return PRIVATE.test(peer) && xff.length ? xff.at(-1) : peer;
+}
+// Bremse gegen Token-Raten: je Adresse 5 Fehlversuche → 15 min Sperre; zusätzlich höchstens 30 Fehlversuche
+// je Stunde insgesamt (gegen viele wechselnde Adressen). Erfolgreiche Anmeldungen sind davon nicht betroffen,
+// solange die eigene Adresse nicht gesperrt ist.
+const globalFails = [];
+export function adminAuth(req, now = Date.now()) {
+  const ip = clientIp(req);
   const f = failed.get(ip);
-  if (f && f.until > Date.now()) return { ok: false, status: 429, error: 'Zu viele Fehlversuche – bitte später erneut.' };
+  if (f && f.until > now) return { ok: false, status: 429, error: 'Zu viele Fehlversuche – bitte später erneut.' };
   if (!config.adminToken || config.adminToken.length < 16) return { ok: false, status: 403, error: 'Admin-Schnittstelle deaktiviert (ADMIN_TOKEN ≥ 16 Zeichen setzen).' };
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  if (token && safeEq(token, config.adminToken)) { failed.delete(ip); return { ok: true }; }
-  const n = (f?.n || 0) + 1;
-  failed.set(ip, { n, until: n >= 5 ? Date.now() + 15 * 60e3 : 0 });
+  while (globalFails.length && globalFails[0] < now - 3600e3) globalFails.shift();
+  if (token && globalFails.length < 30 && safeEq(token, config.adminToken)) { failed.delete(ip); return { ok: true }; }
+  if (globalFails.length >= 30) return { ok: false, status: 429, error: 'Zu viele Fehlversuche – bitte später erneut.' };
+  globalFails.push(now);
+  const n = (f && f.seen > now - 3600e3 ? f.n : 0) + 1;
+  failed.set(ip, { n, seen: now, until: n >= 5 ? now + 15 * 60e3 : 0 });
+  if (failed.size > 5000) for (const [k, v] of failed) if (v.seen < now - 3600e3) failed.delete(k);
   return { ok: false, status: 401, error: 'Admin-Token ungültig.' };
 }
 
@@ -224,6 +241,12 @@ async function api(req, res, url) {
     }
     if (p === '/api/admin/push/unsubscribe' && m === 'POST') { const b = await readBody(req); if (b.endpoint) db.deletePushSubscription({ endpoint: String(b.endpoint) }); return send(res, 200, { ok: true }); }
     if (p === '/api/admin/push/status' && m === 'POST') { const b = await readBody(req); return send(res, 200, { registered: !!(b.endpoint && db.hasPushSubscription(String(b.endpoint))) }); }
+    if (p === '/api/admin/backup' && m === 'GET') {
+      // Sicherung zum Herunterladen (Kopie außerhalb des Servers). Enthält keine Geheimnisse aus .env.
+      const tmp = join(tmpdir(), `wd-backup-${process.pid}-${Date.now()}.db`);
+      try { db.backupTo(tmp); const body = readFileSync(tmp); return send(res, 200, body, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="winterdienst-${new Date().toISOString().slice(0, 10)}.db"` }); }
+      finally { try { unlinkSync(tmp); } catch { /* bereits entfernt */ } }
+    }
     if (p === '/api/admin/push/devices' && m === 'GET') return send(res, 200, { devices: db.pushDevices() });
     if ((r = p.match(/^\/api\/admin\/push\/devices\/(\d+)$/)) && m === 'DELETE') { db.deletePushSubscription({ id: Number(r[1]) }); return send(res, 204, ''); }
     if ((r = p.match(/^\/api\/admin\/run\/(\w+)$/)) && m === 'POST') {

@@ -86,7 +86,7 @@ export async function api(path, opts = {}) {
   if (path.startsWith('/api/admin/')) headers.Authorization = `Bearer ${adminToken()}`;
   const r = await fetch(path, { ...opts, headers, cache: 'no-store' });
   if (r.status === 204) return null;
-  if ((r.headers.get('content-type') || '').includes('text/csv')) { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); }
+  if (/text\/csv|octet-stream/.test(r.headers.get('content-type') || '')) { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;

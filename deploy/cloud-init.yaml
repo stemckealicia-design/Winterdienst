@@ -1,10 +1,10 @@
 #cloud-config
 # Winterdienst – automatische Ersteinrichtung eines frischen Ubuntu-24.04-Servers (z. B. Hetzner Cloud).
-# Beim Anlegen des Servers in das Feld „Cloud config“ einfügen und VORHER nur die drei Werte unter
-# EINSTELLUNGEN anpassen. Danach läuft alles von selbst (ca. 5–10 Minuten).
+# Beim Anlegen des Servers in das Feld „Cloud config“ einfügen und VORHER die Werte unter
+# EINSTELLUNGEN eintragen. Danach läuft alles von selbst (ca. 5–10 Minuten).
 package_update: true
 package_upgrade: true
-packages: [docker.io, docker-compose-v2, git, unattended-upgrades, ufw]
+packages: [docker.io, docker-compose-v2, git, curl, cron, unattended-upgrades, ufw, fail2ban]
 write_files:
   - path: /root/winterdienst-settings.env
     permissions: '0600'
@@ -16,6 +16,13 @@ write_files:
       ADMIN_TOKEN=hier-ein-langes-eigenes-passwort
       # Ping-Adresse von healthchecks.io (https://hc-ping.com/...), leer lassen falls noch nicht vorhanden
       HEALTHCHECK_PING_URL=
+      # Sicherung außer Haus (Backblaze B2 o. ä., S3-kompatibel) und ihr eigener healthchecks.io-Check
+      BACKUP_PING_URL=
+      BACKUP_S3_ENDPOINT=
+      BACKUP_S3_REGION=
+      BACKUP_S3_BUCKET=
+      BACKUP_S3_KEY_ID=
+      BACKUP_S3_SECRET=
       # =========================================================
   - path: /etc/apt/apt.conf.d/52winterdienst-upgrades
     content: |

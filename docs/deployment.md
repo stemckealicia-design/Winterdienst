@@ -8,40 +8,60 @@ Ziel: eine dauerhaft erreichbare App mit echten Wetterdaten, Push-Benachrichtigu
 
 | Baustein | Anbieter | Kosten |
 |---|---|---|
-| Server (läuft rund um die Uhr, ruft Daten ab, versendet Push) | **Hetzner Cloud CX23** (2 vCPU, 4 GB RAM, 40 GB, Standort Deutschland) | ca. 5,49 € + 0,50 € IPv4 = **ca. 6 € netto (ca. 7,10 € brutto) im Monat**, stundengenau abgerechnet, monatlich kündbar |
+| Server (läuft rund um die Uhr, ruft Daten ab, versendet Push) | **Hetzner Cloud CX23** (x86, 2 vCPU, 4 GB RAM, 40 GB, Standort Deutschland) | ca. 5,49 € + 0,50 € IPv4 = **ca. 6 € netto (ca. 7,10 € brutto) im Monat**, stundengenau abgerechnet, monatlich kündbar |
 | Adresse + HTTPS (Pflicht für Push) | **DuckDNS** (kostenlos) oder eigene Domain | 0 € bzw. ca. 1 €/Monat |
 | Push-Benachrichtigung | Web Push über Apple/Google/Mozilla | 0 € |
-| Ausfallüberwachung | **healthchecks.io** (+ optional UptimeRobot) | 0 € |
+| Ausfallüberwachung + nächtlicher Alarm | **healthchecks.io** + **ntfy**-App (+ optional UptimeRobot) | 0 € |
+| Sicherung außer Haus | **Backblaze B2**, Rechenzentrum EU (bis 10 GB kostenlos, ohne Kreditkarte) | 0 € |
 | Wetterdaten | DWD, Bright Sky, MET Norway | 0 € |
 
-Warum dieser Weg: Ein kleiner Server mit lokaler Datenbank ist für einen Dienst, der rund um die Uhr Daten abruft, am einfachsten und am berechenbarsten. Angebote mit „Schlafmodus“ (z. B. kostenlose Render-Instanzen) sind ungeeignet, weil die Überwachung dort pausiert. Ist der CX23 nicht bestellbar, passt auch der **CAX11** (ARM, ca. 6,49 € netto inkl. IPv4); die Einrichtung ist identisch.
+Summe: **ca. 7,10 € brutto im Monat** (mit eigener Domain ca. 8 €).
 
-Wartung: Sicherheitsupdates installiert der Server selbst (Neustart bei Bedarf um 13:10 Uhr, ca. 1 Minute). Die Datenbank wird täglich gesichert (7 Tage). Neue App-Versionen spielt ein einziger Befehl ein (siehe unten).
+Warum dieser Weg: Ein kleiner Server mit lokaler Datenbank ist für einen Dienst, der rund um die Uhr Daten abruft, am einfachsten und am berechenbarsten. Angebote mit „Schlafmodus“ (z. B. kostenlose Render-Instanzen) sind ungeeignet, weil die Überwachung dort pausiert. Ist der CX23 nicht bestellbar, passt auch der **CAX11** (ARM, ca. 6,49 € netto inkl. IPv4); alle Bausteine (Node, Caddy, rclone, Kartenwerkzeug) gibt es auch für ARM, die Einrichtung ist identisch.
+
+Wartung: Sicherheitsupdates installiert der Server selbst (Neustart bei Bedarf um 13:10 Uhr, ca. 1 Minute). Die Datenbank wird täglich gesichert – auf dem Server (7 Tage) und außer Haus (7 Tage + 12 Monatsstände). Neue App-Versionen spielt ein einziger Befehl ein (siehe unten).
 
 ---
 
-## Schritt 1 – Ausfallüberwachung anlegen (healthchecks.io, kostenlos)
+## Schritt 1 – Ausfallüberwachung und nächtlicher Alarm (kostenlos)
+
+Fällt der Server aus, kann er selbst keine Push-Nachricht mehr senden. Deshalb meldet ein **unabhängiger** Dienst den Ausfall – über einen eigenen Alarmweg aufs Handy (ntfy), zusätzlich per E-Mail.
 
 1. Auf **healthchecks.io** ein kostenloses Konto anlegen.
-2. Den vorhandenen Check umbenennen in „Winterdienst“. **Period: 5 minutes, Grace: 15 minutes.**
-3. Unter *Integrations* die E-Mail-Benachrichtigung aktiv lassen (optional zusätzlich die healthchecks.io-App oder SMS).
-4. Die **Ping-URL** kopieren (`https://hc-ping.com/…`). Sie wird in Schritt 3 gebraucht.
+2. Den vorhandenen Check umbenennen in **„Winterdienst“**: *Period* **5 minutes**, *Grace* **15 minutes**. Die **Ping-URL** (`https://hc-ping.com/…`) notieren.
+3. Einen zweiten Check **„Winterdienst Sicherung“** anlegen: *Period* **1 day**, *Grace* **2 hours**. Auch diese Ping-URL notieren.
+4. Nächtlicher Alarm aufs Handy:
+   - Die kostenlose App **ntfy** installieren (App Store / Google Play).
+   - In healthchecks.io unter *Integrations* → **ntfy** hinzufügen: Server `https://ntfy.sh`, als *Topic* einen langen Zufallsnamen (z. B. `wd-` + 20 zufällige Zeichen – wer ihn kennt, kann mitlesen), Priorität bei „down“ auf **max/urgent**.
+   - In der ntfy-App dasselbe Topic abonnieren und mit *Test* in healthchecks.io prüfen, dass die Meldung ankommt.
+   - Die ntfy-App im Fokus/„Nicht stören“ als Ausnahme zulassen (iPhone: *Einstellungen → Fokus → Nicht stören → Apps*; Android: in ntfy *Abo → Benachrichtigungen → „Nicht stören“ überschreiben*).
+5. Die E-Mail-Benachrichtigung aktiv lassen (zweiter Weg).
 
-So entstehen zwei unabhängige Warnwege:
-- Fällt der **Server** aus, bleibt der Ping aus → healthchecks.io meldet sich nach spätestens 20 Minuten.
-- Sind **Wetterdaten** einer kritischen Quelle veraltet (Warnungen, Messung, Hauptprognose), sendet der Server „fail“ mit der Quelle → sofortige Meldung. Zusätzlich kommt eine Push-Meldung „Ausfall: …“ aufs Handy.
+Damit gibt es folgende Warnungen:
+- **Server oder Internetanbindung ausgefallen:** Ping bleibt aus → Alarm nach spätestens 20 Minuten.
+- **Wetterdaten veraltet** (Warnungen, Messung oder Hauptprognose): sofortiger Alarm mit Nennung der Quelle, zusätzlich Push „Ausfall: …“ aus der App.
+- **Push-Zustellung gestört** (kein Gerät angemeldet oder alle Geräte wiederholt nicht erreichbar): sofortiger Alarm.
+- **Sicherung fehlgeschlagen oder ausgeblieben:** Alarm über den zweiten Check.
 
-## Schritt 2 – Adresse festlegen
+## Schritt 2 – Adresse festlegen (kostenlos)
 
 Push auf dem iPhone funktioniert nur über HTTPS mit einer festen Adresse.
 
-**Kostenlos mit DuckDNS:** Auf **duckdns.org** anmelden (z. B. mit einem Google- oder GitHub-Konto), einen Namen wählen, z. B. `mein-winterdienst` → Adresse `mein-winterdienst.duckdns.org`. Die IP wird in Schritt 4 eingetragen.
+**Kostenlos mit DuckDNS:** Auf **duckdns.org** anmelden (z. B. mit einem Google- oder GitHub-Konto), einen Namen wählen, z. B. `mein-winterdienst` → Adresse `mein-winterdienst.duckdns.org`. Die IP wird in Schritt 5 eingetragen.
 
-**Oder eigene Domain** (ca. 1 €/Monat, unabhängig von einem Gratisdienst): einen Eintrag wie `winterdienst.meinefirma.de` vorsehen; der A-Record folgt in Schritt 4.
+**Oder eigene Domain** (ca. 1 €/Monat, unabhängig von einem Gratisdienst): einen Eintrag wie `winterdienst.meinefirma.de` vorsehen; der A-Record folgt in Schritt 5.
 
 Wichtig: Die Adresse später nicht mehr wechseln – sonst muss die App auf jedem Gerät neu installiert und Push neu aktiviert werden.
 
-## Schritt 3 – Server anlegen (Hetzner, kostenpflichtig)
+## Schritt 3 – Speicher für die Sicherung außer Haus (Backblaze B2, kostenlos)
+
+Fällt der Server vollständig aus oder wird er gelöscht, bleiben so Einsatzgebiete, Einstellungen, Verlauf und Rückmeldungen erhalten.
+
+1. Auf **backblaze.com** ein Konto für **B2 Cloud Storage** anlegen und dabei als Region **EU Central** wählen (lässt sich später nicht ändern). Keine Kreditkarte nötig; bis 10 GB kostenlos (die Sicherung braucht wenige MB).
+2. *Buckets* → **Create a Bucket**: eindeutiger Name, z. B. `winterdienst-sicherung-` + Zufallszahl, **Private**. Den angezeigten **Endpoint** notieren (z. B. `s3.eu-central-003.backblazeb2.com`).
+3. *Application Keys* → **Add a New Application Key**: Zugriff nur auf diesen Bucket, *Read and Write*. **keyID** und **applicationKey** notieren (der Key wird nur einmal angezeigt).
+
+## Schritt 4 – Server anlegen (Hetzner, kostenpflichtig)
 
 1. Konto bei **Hetzner Cloud** anlegen und ein Projekt „Winterdienst“ erstellen.
 2. *Server hinzufügen*:
@@ -50,15 +70,19 @@ Wichtig: Die Adresse später nicht mehr wechseln – sonst muss die App auf jede
    - **Typ:** Shared vCPU · x86 · **CX23** (falls nicht verfügbar: Arm64 · CAX11)
    - **Netzwerk:** öffentliche IPv4 und IPv6 aktiviert lassen
    - **SSH-Key:** optional. Ohne Schlüssel kommt das root-Passwort per E-Mail; es wird nur für eine Fehlersuche gebraucht.
-   - **Backups:** optional (+20 % ≈ 1,10 €/Monat). Die App sichert ihre Datenbank ohnehin täglich auf dem Server.
-   - **Cloud config:** den Inhalt von [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml) einfügen und darin **drei Werte** ändern:
+   - **Backups:** nicht nötig (die Sicherung außer Haus aus Schritt 3 deckt einen Totalausfall ab).
+   - **Cloud config:** den Inhalt von [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml) einfügen und darin unter EINSTELLUNGEN eintragen:
      - `DOMAIN=` die Adresse aus Schritt 2 (ohne `https://`)
-     - `ADMIN_TOKEN=` ein eigenes, langes Passwort (mind. 16 Zeichen, nur Buchstaben, Ziffern, Bindestriche). Gut notieren – es wird für die Anmeldung der Geräte gebraucht.
-     - `HEALTHCHECK_PING_URL=` die Ping-URL aus Schritt 1
+     - `ADMIN_TOKEN=` ein eigenes, langes Passwort (mind. 16 Zeichen, nur Buchstaben, Ziffern, Bindestriche). Im Passwort-Manager notieren – es wird für die Anmeldung der Geräte gebraucht.
+     - `HEALTHCHECK_PING_URL=` Ping-URL des Checks „Winterdienst“
+     - `BACKUP_PING_URL=` Ping-URL des Checks „Winterdienst Sicherung“
+     - `BACKUP_S3_ENDPOINT=` `https://` + Endpoint aus Schritt 3
+     - `BACKUP_S3_REGION=` der mittlere Teil des Endpoints, z. B. `eu-central-003`
+     - `BACKUP_S3_BUCKET=`, `BACKUP_S3_KEY_ID=`, `BACKUP_S3_SECRET=` aus Schritt 3
    - **Name:** `winterdienst`
-3. *Kostenpflichtig erstellen*. Die Einrichtung läuft danach automatisch (Docker, Firewall, App, Push-Schlüssel, Straßenkarte, tägliche Sicherung).
+3. *Kostenpflichtig erstellen*. Die Einrichtung läuft danach automatisch (Docker, Firewall, Schutz gegen Passwort-Raten, App, Push-Schlüssel, Straßenkarte, tägliche Sicherung).
 
-## Schritt 4 – Adresse auf den Server zeigen lassen
+## Schritt 5 – Adresse auf den Server zeigen lassen
 
 Die **IPv4-Adresse** des neuen Servers aus der Hetzner-Übersicht kopieren und eintragen:
 - DuckDNS: im Feld „current ip“ neben dem Namen eintragen → *update ip*.
@@ -66,7 +90,7 @@ Die **IPv4-Adresse** des neuen Servers aus der Hetzner-Übersicht kopieren und e
 
 Nach ca. 10 Minuten ist die App unter `https://<adresse>` erreichbar. Das HTTPS-Zertifikat holt sich der Server selbst.
 
-## Schritt 5 – App aufs Smartphone und Push aktivieren
+## Schritt 6 – App aufs Smartphone und Push aktivieren
 
 **iPhone/iPad (ab iOS 16.4):**
 1. `https://<adresse>` in **Safari** öffnen → *Teilen* → **Zum Home-Bildschirm**.
@@ -79,13 +103,15 @@ Nach ca. 10 Minuten ist die App unter `https://<adresse>` erreichbar. Das HTTPS-
 
 Weitere Geräte genauso anmelden. Ein Gerät abmelden: dort *Push hier abmelden*.
 
-**Nachts zuverlässig:** In *Einstellungen → Fokus → Nicht stören* (iPhone) bzw. *Nicht stören → Apps* (Android) die Winterdienst-App als Ausnahme zulassen. Web-Apps können den Stumm-Modus nicht mit „kritischen Hinweisen“ durchbrechen.
+**Nachts zuverlässig:** In *Einstellungen → Fokus → Nicht stören* (iPhone) bzw. *Nicht stören → Apps* (Android) die Winterdienst-App als Ausnahme zulassen. Web-Apps können den Stumm-Modus nicht mit „kritischen Hinweisen“ durchbrechen. Die App-eigene Nachtruhe ist ab Werk aus; Orange und Rot werden immer sofort gesendet.
 
-## Schritt 6 – Abnahme
+## Schritt 7 – Abnahme
 
 1. In der App unter *Menü → Datenquellen* prüfen, dass alle Quellen „aktuell“ sind (erste Abrufe dauern bis zu 30 Minuten).
-2. Auf healthchecks.io muss der Check nach einigen Minuten grün („up“) sein.
-3. Optional: **UptimeRobot** (kostenlos) mit einem HTTP-Monitor auf `https://<adresse>/healthz` (5 min). Er prüft zusätzlich die Erreichbarkeit von außen (HTTPS, Zertifikat).
+2. Auf healthchecks.io muss „Winterdienst“ nach einigen Minuten grün („up“) sein.
+3. Sicherung einmal von Hand auslösen: `bash /opt/winterdienst/deploy/backup.sh` (in der Hetzner-*Konsole*). Danach ist „Winterdienst Sicherung“ grün und im B2-Bucket liegt `winterdienst/taeglich/…db`.
+4. *Einstellungen → Sicherung herunterladen* und die Datei einmal am PC aufbewahren (gelegentlich wiederholen).
+5. Optional: **UptimeRobot** (kostenlos) mit einem HTTP-Monitor auf `https://<adresse>/healthz` (5 min). Er prüft zusätzlich die Erreichbarkeit von außen (HTTPS, Zertifikat).
 
 ---
 
@@ -101,9 +127,21 @@ Anmelden per SSH (`ssh root@<server-ip>`) oder über die *Konsole* in der Hetzne
 | Live-Prüfung aller Quellen | `cd /opt/winterdienst && docker compose exec winterdienst npm run check-sources` |
 | Einstellungen ändern (z. B. Ping-URL) | `nano /opt/winterdienst/.env`, danach `docker compose up -d` |
 | Straßenkarte nachladen/aktualisieren | `docker compose exec winterdienst npm run map:fetch` |
-| Sicherungen | `/opt/winterdienst/data/backup/` (eine Datei je Wochentag) |
+| Sicherungen | `/opt/winterdienst/data/backup/` (eine Datei je Wochentag) und im B2-Bucket unter `winterdienst/` |
+| Sicherung sofort auslösen | `bash /opt/winterdienst/deploy/backup.sh` |
+| Protokoll der Sicherung | `tail /var/log/winterdienst-backup.log` |
 
 Die Push-Schlüssel liegen nur in `/opt/winterdienst/.env` auf dem Server. Werden sie neu erzeugt, müssen alle Geräte Push erneut aktivieren.
+
+**Wiederherstellung nach Totalausfall:** neuen Server wie in Schritt 4 anlegen (gleiche Werte), IP wie in Schritt 5 eintragen. Dann in der Konsole die letzte Sicherung zurückspielen:
+
+```bash
+cd /opt/winterdienst && docker compose stop winterdienst
+# Datei aus dem B2-Bucket (Weboberfläche → Download) z. B. per scp nach data/restore.db kopieren, dann:
+cp data/restore.db data/winterdienst.db && chown 1000:1000 data/winterdienst.db && docker compose start winterdienst
+```
+
+Die Geräte melden Push danach einmal neu an (neue Push-Schlüssel).
 
 ## Umgebungsvariablen
 
@@ -112,7 +150,8 @@ Die Push-Schlüssel liegen nur in `/opt/winterdienst/.env` auf dem Server. Werde
 | `DOMAIN`, `BASE_URL` | ja | Adresse der App (HTTPS) |
 | `ADMIN_TOKEN` | ja | ≥ 16 Zeichen, schützt Verwaltung und Geräteanmeldung |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | ja (für Push) | automatisch erzeugt; manuell mit `npm run push:keys` |
-| `HEALTHCHECK_PING_URL` | empfohlen | Totmann-Schalter |
+| `HEALTHCHECK_PING_URL` | empfohlen | Totmann-Schalter (Server, Datenaktualität, Push-Zustellung) |
+| `BACKUP_PING_URL`, `BACKUP_S3_*` | empfohlen | Sicherung außer Haus und deren Überwachung |
 | `HTTP_USER_AGENT` | empfohlen | MET Norway verlangt eine Kennung mit Kontakt (Standard: App-Adresse) |
 | `DASHBOARD_PASSWORD` | optional | Passwort für das ganze Dashboard. Auf dem iPhone kann die Home-Bildschirm-App dann wiederholt nachfragen; Verwaltung ist ohnehin per Admin-Token geschützt |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS`, `NTFY_URL` | optional | zusätzliche Kanäle, nicht erforderlich |

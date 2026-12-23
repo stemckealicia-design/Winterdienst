@@ -15,7 +15,7 @@ fi
 
 # Firewall: nur SSH und Web
 ufw allow OpenSSH >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw --force enable >/dev/null
-systemctl enable --now docker unattended-upgrades
+systemctl enable --now docker unattended-upgrades fail2ban cron
 
 # Datenordner gehört dem App-Benutzer im Container (uid 1000)
 mkdir -p data/backup && chown -R 1000:1000 data
@@ -30,6 +30,13 @@ BASE_URL=https://$DOMAIN
 ADMIN_TOKEN=$ADMIN_TOKEN
 $KEYS
 HEALTHCHECK_PING_URL=${HEALTHCHECK_PING_URL:-}
+# Sicherung außer Haus (S3-kompatibel, z. B. Backblaze B2) und eigener healthchecks.io-Check dafür
+BACKUP_PING_URL=${BACKUP_PING_URL:-}
+BACKUP_S3_ENDPOINT=${BACKUP_S3_ENDPOINT:-}
+BACKUP_S3_REGION=${BACKUP_S3_REGION:-}
+BACKUP_S3_BUCKET=${BACKUP_S3_BUCKET:-}
+BACKUP_S3_KEY_ID=${BACKUP_S3_KEY_ID:-}
+BACKUP_S3_SECRET=${BACKUP_S3_SECRET:-}
 HTTP_USER_AGENT=winterdienst-wetterzentrale/1.1 (+https://$DOMAIN)
 PORT=8080
 CONF
@@ -44,9 +51,12 @@ if [ ! -f data/map/region.pmtiles ]; then
   docker compose exec -T winterdienst npm run map:fetch || echo "Karte konnte nicht geladen werden – später: docker compose exec winterdienst npm run map:fetch"
 fi
 
-# Tägliche Sicherung der Datenbank (7 Tage, im Datenordner)
+# Tägliche Sicherung: auf dem Server und – sobald BACKUP_S3_* in .env steht – außer Haus (deploy/backup.sh)
 cat > /etc/cron.d/winterdienst-backup <<'CRON'
-20 12 * * * root cd /opt/winterdienst && docker compose exec -T winterdienst node --disable-warning=ExperimentalWarning scripts/backup.mjs >> /var/log/winterdienst-backup.log 2>&1
+20 12 * * * root bash /opt/winterdienst/deploy/backup.sh >> /var/log/winterdienst-backup.log 2>&1
 CRON
+
+# Die Ersteinrichtungs-Datei enthält Geheimnisse und wird nicht mehr gebraucht (alles steht jetzt in .env)
+rm -f "$SETTINGS"
 
 echo "Fertig. App: https://$(grep ^DOMAIN= .env | cut -d= -f2)"

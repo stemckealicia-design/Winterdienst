@@ -8,7 +8,7 @@ import { sendPush } from './webpush.js';
 export const pushEnabled = () => !!(config.vapidPublicKey && config.vapidPrivateKey);
 
 // An alle angemeldeten Geräte. Abgemeldete Geräte (404/410) werden entfernt.
-export async function sendPushAll({ title, body, level = 'yellow', url = '/', tag }) {
+export async function sendPushAll({ title, body, level = 'yellow', url = '/', tag }, { endpointCheck = true } = {}) {
   if (!pushEnabled()) return { skipped: true };
   const subs = db.listPushSubscriptions();
   if (!subs.length) return { skipped: true };
@@ -17,7 +17,7 @@ export async function sendPushAll({ title, body, level = 'yellow', url = '/', ta
   const urgent = ['orange', 'red'].includes(level);
   let sent = 0; const errors = [];
   await Promise.all(subs.map(async (s) => {
-    const r = await sendPush(s, payload, vapid, { urgency: urgent ? 'high' : 'normal', ttl: urgent ? 6 * 3600 : 24 * 3600 });
+    const r = await sendPush(s, payload, vapid, { urgency: urgent ? 'high' : 'normal', ttl: urgent ? 6 * 3600 : 24 * 3600, endpointCheck });
     if (r.ok) { sent++; db.markPush(s.id, true); return; }
     if (r.gone) { db.deletePushSubscription({ id: s.id }); return; }
     db.markPush(s.id, false, r.error); errors.push(`${s.label || `Gerät ${s.id}`}: ${r.error}`);
