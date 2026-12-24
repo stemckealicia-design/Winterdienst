@@ -14,11 +14,63 @@ export const WINTER_TERMS = [
 // Begriffe, die allein zu unspezifisch sind (nur zusammen mit einem starken Begriff relevant)
 const WEAK = new Set(['glatt', 'frost', 'schnee']);
 
-export const REGION_TERMS = [
-  'Braunschweig', 'Wolfenbüttel', 'Salzgitter', 'Wolfsburg', 'Peine', 'Gifhorn', 'Hannover', 'Harz', 'Goslar', 'Helmstedt',
-  'Osterode', 'Braunlage', 'Clausthal', 'Bad Harzburg', 'Seesen', 'Hildesheim', 'Celle', 'Königslutter', 'Vechelde', 'Cremlingen',
-  'A2', 'A39', 'A391', 'A7', 'A395', 'B4', 'B248', 'Niedersachsen',
-];
+// Geografische Zuordnung. Eine Meldung erscheint nur mit Bezug zu einem AKTIVEN Einsatzgebiet:
+//  1. lokal: Ort, Stadtteil, Gemeinde oder Landkreis eines Einsatzgebiets
+//  2. regional: Bezeichnungen der Region Braunschweig (z. B. „Südostniedersachsen“), Nachbarkreis Helmstedt,
+//     Autobahnen, die nur durch die Region führen (A39, A391, A395)
+//  3. überregional: Niedersachsen/Norddeutschland/bundesweit – nur bei einer echten Wetterentwicklung
+//     (Unwetter, Wintereinbruch, DWD-Warnung …) und ohne Schwerpunkt auf einer anderen Region
+// Meldungen, die eine fremde Stadt, einen fremden Kreis oder ein anderes Bundesland nennen, aber keinen
+// unserer Orte, werden verworfen (z. B. „Glättewarnung für die Stadt Ingolstadt“).
+export const AREA_PLACES = {
+  braunschweig: ['Braunschweig', 'Querum', 'Lehndorf', 'Stöckheim', 'Rüningen', 'Veltenhof', 'Riddagshausen', 'Heidberg', 'Melverode', 'Volkmarode', 'Gliesmarode', 'Bienrode', 'Waggum', 'Lamme', 'Timmerlah', 'Broitzem'],
+  wolfenbüttel: ['Wolfenbüttel', 'Cremlingen', 'Schöppenstedt', 'Sickte', 'Schladen', 'Hornburg', 'Remlingen', 'Baddeckenstedt', 'Oderwald', 'Dettum', 'Börßum', 'Evessen', 'Denkte', 'Elm-Asse', 'Asse'],
+  salzgitter: ['Salzgitter', 'Lebenstedt', 'Thiede', 'Gebhardshagen', 'Watenstedt', 'Salder', 'Lichtenberg'],
+  wolfsburg: ['Wolfsburg', 'Fallersleben', 'Vorsfelde', 'Detmerode', 'Westhagen', 'Ehmen', 'Mörse', 'Hattorf', 'Heiligendorf', 'Sandkamp'],
+  peine: ['Peine', 'Vechelde', 'Edemissen', 'Ilsede', 'Lengede', 'Hohenhameln', 'Wendeburg', 'Peiner Land'],
+  gifhorn: ['Gifhorn', 'Meinersen', 'Wittingen', 'Sassenburg', 'Papenteich', 'Isenbüttel', 'Wesendorf', 'Brome', 'Hankensbüttel', 'Boldecker Land'],
+  hannover: ['Hannover', 'Langenhagen', 'Laatzen', 'Garbsen', 'Lehrte', 'Hemmingen', 'Ronnenberg', 'Seelze'],
+  goslar: ['Goslar', 'Bad Harzburg', 'Seesen', 'Langelsheim', 'Clausthal', 'Clausthal-Zellerfeld', 'Braunlage', 'Liebenburg', 'Vienenburg', 'Oberharz', 'Nordharz', 'Harz'],
+};
+export const REGIONAL_TERMS = ['Region Braunschweig', 'Braunschweiger Land', 'Großraum Braunschweig', 'Südostniedersachsen', 'Südost-Niedersachsen', 'Ostniedersachsen', 'Helmstedt', 'Königslutter', 'Schöningen', 'Elm', 'A39', 'A391', 'A395'];
+export const SUPRA_TERMS = ['Niedersachsen', 'Norddeutschland', 'Norden Deutschlands', 'Nordhälfte', 'Deutschland', 'bundesweit', 'Tiefland'];
+const DEVELOPMENT = /(droht|drohen|erwartet|wetter|unwetter|wintereinbruch|kältewelle|dauerfrost|glatteis|eisregen|blitzeis|schneefall|schneechaos|schneewalze|warnt|warnung|\bdwd\b|wetterdienst|wetterlage|prognose|vorhersage)/i;
+// Andere Bundesländer, Großstädte und Landschaften – nennt eine Meldung nur solche, fehlt der Bezug zu uns
+const FOREIGN = ['Bayern', 'Baden-Württemberg', 'Hessen', 'Nordrhein-Westfalen', 'NRW', 'Sachsen', 'Sachsen-Anhalt', 'Thüringen', 'Brandenburg', 'Berlin', 'Hamburg', 'Bremen', 'Schleswig-Holstein', 'Mecklenburg', 'Rheinland-Pfalz', 'Saarland', 'München', 'Köln', 'Frankfurt', 'Stuttgart', 'Leipzig', 'Dresden', 'Nürnberg', 'Ingolstadt', 'Düsseldorf', 'Dortmund', 'Essen', 'Magdeburg', 'Erfurt', 'Kassel', 'Bielefeld', 'Münster', 'Osnabrück', 'Oldenburg', 'Göttingen', 'Lüneburg', 'Celle', 'Hildesheim', 'Ostfriesland', 'Emsland', 'Küste', 'Nordsee', 'Ostsee', 'Heide', 'Alpen', 'Schwarzwald', 'Erzgebirge', 'Sauerland', 'Eifel', 'Rhön', 'Allgäu', 'Österreich', 'Schweiz'];
+// Für Rückwärtskompatibilität (KI-Auswertung, Tests): alle bekannten Bezeichnungen
+export const REGION_TERMS = [...new Set([...Object.values(AREA_PLACES).flat(), ...REGIONAL_TERMS])];
+
+const esc = (r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const hasWord = (text, w) => new RegExp(`(^|[^\\wäöüß-])${esc(w)}([^\\wäöüß]|$)`, 'i').test(text);
+const keyOf = (name) => String(name).toLowerCase().replace(/\s*\(.*\)/, '').trim();
+
+// Ortsliste der aktiven Einsatzgebiete (bekannte Gebiete mit Gemeinden; eigene Orte mit ihrem Namen)
+export function areaGazetteer(areaNames = ['Braunschweig', 'Wolfenbüttel', 'Salzgitter']) {
+  const local = new Set(); const landkreise = [];
+  for (const n of areaNames) {
+    const k = keyOf(n);
+    const places = AREA_PLACES[k] || [n.replace(/\s*\(.*\)/, '')];
+    for (const p of places) local.add(p);
+    if (AREA_PLACES[k] && !['braunschweig', 'salzgitter', 'wolfsburg'].includes(k)) landkreise.push(places[0]); // kreisfreie Städte ohne Landkreis
+  }
+  return { local: [...local], landkreise };
+}
+
+// Geografische Einordnung: { scope: 'local'|'regional'|'supra'|null, regions: [...] }
+export function geoRelevance(text, gaz = areaGazetteer()) {
+  const local = gaz.local.filter((p) => hasWord(text, p));
+  // Landkreis-Nennungen („Landkreis Peine“, „Kreis Gifhorn“) zählen als lokal
+  for (const lk of gaz.landkreise) if (new RegExp(`(land)?kreis(es)?\\s+${esc(lk)}`, 'i').test(text) && !local.includes(lk)) local.push(lk);
+  if (local.length) return { scope: 'local', regions: local };
+  const regional = REGIONAL_TERMS.filter((p) => hasWord(text, p));
+  if (regional.length) return { scope: 'regional', regions: regional };
+  const supra = SUPRA_TERMS.filter((p) => hasWord(text, p));
+  // fremde Orte: Liste oder „Stadt/Kreis/Landkreis/Region X“ mit unbekanntem X
+  const named = [...text.matchAll(/\b(?:Stadt|Landkreis|Kreis|Region|Gemeinde)\s+([A-ZÄÖÜ][\wäöüß-]+)/g)].map((m) => m[1]);
+  const foreign = FOREIGN.some((p) => hasWord(text, p)) || named.some((n) => !REGION_TERMS.some((r) => r.toLowerCase() === n.toLowerCase()));
+  if (supra.length && !foreign && DEVELOPMENT.test(text)) return { scope: 'supra', regions: supra.map((x) => `${x} (überregional)`) };
+  return { scope: null, regions: [] };
+}
 
 const gnews = (q) => `https://news.google.com/rss/search?${new URLSearchParams({ q, hl: 'de', gl: 'DE', ceid: 'DE:de' })}`;
 const W = '(Glätte OR Glatteis OR Eisregen OR Blitzeis OR Schneefall OR Schnee OR Wintereinbruch OR "überfrierende Nässe" OR Reifglätte OR Winterdienst)';
@@ -132,21 +184,37 @@ export async function fetchAutobahn(road) {
       title: `${road}: ${w.title || ''} ${w.subtitle || ''}`.trim(), url: `https://verkehr.autobahn.de/o/autobahn/${road}/services/warning#${w.identifier || ''}`,
       source: 'Autobahn GmbH', feed: `autobahn-${road}`, description: desc.slice(0, 400),
       publishedAt: w.startTimestamp && !Number.isNaN(Date.parse(w.startTimestamp)) ? new Date(w.startTimestamp).toISOString() : null,
-      regionalFeed: true,
+      // Autobahnen reichen weit über die Region hinaus → Zuordnung über die Koordinate der Meldung
+      coord: w.coordinate && Number.isFinite(Number(w.coordinate.lat)) ? { lat: Number(w.coordinate.lat), lon: Number(w.coordinate.long ?? w.coordinate.lon) } : null,
+      road,
     };
   });
 }
 
 // Filtert und reichert Rohmeldungen an; gibt nur winterdienstrelevante zurück
-export function processItems(items, { known = [], extraRegions = [], now = Date.now() } = {}) {
+const distKm = (a, b) => { const r = Math.PI / 180; const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r); const y = (b.lat - a.lat) * r; return Math.hypot(x, y) * 6371; };
+export const ROAD_RADIUS_KM = 30;
+
+// areas: aktive Einsatzgebiete [{ name, lat, lon }]; ohne Angabe die Standardgebiete
+export function processItems(items, { known = [], areas = null, now = Date.now(), rejected = null } = {}) {
   const out = [];
   const pool = [...known];
+  const act = areas || [{ name: 'Braunschweig', lat: 52.2689, lon: 10.5268 }, { name: 'Wolfenbüttel', lat: 52.1622, lon: 10.5372 }, { name: 'Salzgitter', lat: 52.1548, lon: 10.3335 }];
+  const gaz = areaGazetteer(act.map((a) => a.name));
   for (const it of items) {
     const text = `${it.title} ${it.description}`;
     const terms = matchTerms(text);
     if (!terms.relevant) continue;
-    const regions = matchRegions(text, extraRegions);
-    if (!regions.length && !it.regionalFeed) continue;
+    let regions;
+    if (it.coord && Number.isFinite(it.coord.lat) && Number.isFinite(it.coord.lon)) {
+      const near = act.filter((a) => Number.isFinite(a.lat)).map((a) => ({ a, d: distKm(a, it.coord) })).sort((x, y) => x.d - y.d)[0];
+      if (!near || near.d > ROAD_RADIUS_KM) { rejected?.push({ title: it.title, reason: `${it.road || 'Meldung'} außerhalb der Einsatzgebiete` }); continue; }
+      regions = [`${near.a.name.replace(/\s*\(.*\)/, '')} (${Math.round(near.d)} km)`];
+    } else {
+      const g = geoRelevance(text, gaz);
+      if (!g.scope) { rejected?.push({ title: it.title, reason: 'kein Bezug zu den Einsatzgebieten' }); continue; }
+      regions = g.regions;
+    }
     if (it.publishedAt && now - Date.parse(it.publishedAt) > 5 * 86400e3) continue;
     const id = newsId(it.url, it.title);
     if (pool.some((p) => p.id === id || (similarity(p.title, it.title) >= 0.8 && p.source === it.source))) continue; // Duplikat

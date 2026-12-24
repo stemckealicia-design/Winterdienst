@@ -48,6 +48,8 @@ CONF
 fi
 
 # Bauen und starten; bei vorübergehenden Fehlern (z. B. Download-Begrenzung von Docker Hub) bis zu 3 Versuche
+export GIT_COMMIT GIT_DATE
+GIT_COMMIT=$(git rev-parse HEAD); GIT_DATE=$(git log -1 --format=%cI)
 for i in 1 2 3; do docker compose up -d --build && break; [ "$i" = 3 ] && exit 1; echo "Neuer Versuch in 2 Minuten …"; sleep 120; done
 
 # Straßenkarte für das Radar (einmalig, ca. 150 MB, kostenlos)
@@ -59,6 +61,11 @@ fi
 # Tägliche Sicherung: auf dem Server und – sobald BACKUP_S3_* in .env steht – außer Haus (deploy/backup.sh)
 cat > /etc/cron.d/winterdienst-backup <<'CRON'
 20 12 * * * root bash /opt/winterdienst/deploy/backup.sh >> /var/log/winterdienst-backup.log 2>&1
+CRON
+
+# Updates: Freigabe in der App (Einstellungen → Version), Ausführung durch den Update-Agenten (deploy/update-agent.sh)
+cat > /etc/cron.d/winterdienst-update <<'CRON'
+* * * * * root bash /opt/winterdienst/deploy/update-agent.sh >> /var/log/winterdienst-update.log 2>&1
 CRON
 
 # Die Ersteinrichtungs-Datei enthält Geheimnisse und wird nicht mehr gebraucht (alles steht jetzt in .env)

@@ -79,6 +79,7 @@ export const staleAfter = {
   mosmix: 240,
   metno: 240,
   regionRadar: 30,
+  swsmos: 36 * 60,
   ensemble: 900,
   news: 240,
 };

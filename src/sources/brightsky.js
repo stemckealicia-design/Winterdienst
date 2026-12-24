@@ -5,20 +5,69 @@ import { fetchJson } from '../http.js';
 
 const BASE = 'https://api.brightsky.dev';
 
-// --- Aktuelle Messung (nächstgelegene DWD-Station, 10/30/60-Minuten-Niederschlag) ---
-export async function fetchCurrent(loc) {
-  const p = new URLSearchParams({ lat: String(loc.lat), lon: String(loc.lon), max_dist: '50000' });
+// Herkunft je Messgröße: Bright Sky füllt fehlende Werte der Hauptstation aus Nachbarstationen auf
+// (fallback_source_ids: Messgröße → Quelle). Damit wird sichtbar, aus welcher Station jeder Wert wirklich stammt.
+const PARAMS = { temp: 'temperature', dew: 'dew_point', rh: 'relative_humidity', precip60: 'precipitation_60', precip10: 'precipitation_10', condition: 'condition', visibility: 'visibility', wind: 'wind_speed_10', precip: 'precipitation' };
+const stationOf = (s) => (s ? { id: s.id ?? null, dwdId: s.dwd_station_id || null, name: s.station_name || null, distanceM: s.distance ?? null, heightM: s.height ?? null, type: s.observation_type || null } : null);
+export function originOf(record, sources, keys) {
+  const byId = Object.fromEntries((sources || []).map((x) => [x.id, x]));
+  const fb = record.fallback_source_ids || {};
+  const out = {};
+  for (const k of keys) {
+    const p = PARAMS[k];
+    if (record[p] === null || record[p] === undefined) continue;
+    out[k] = stationOf(byId[fb[p] ?? record.source_id]);
+  }
+  return out;
+}
+
+// --- Aktuelle Messung (DWD-Station, 10/30/60-Minuten-Niederschlag) ---
+// stationId: gezielt gewählte DWD-Station (siehe chooseStation); sonst wählt Bright Sky die nächstgelegene.
+export async function fetchCurrent(loc, stationId = null) {
+  const p = new URLSearchParams(stationId ? { dwd_station_id: stationId } : { lat: String(loc.lat), lon: String(loc.lon), max_dist: '50000' });
   const json = await fetchJson(`${BASE}/current_weather?${p}`);
   const w = json.weather;
   if (!w) throw new Error('Bright Sky: keine aktuelle Messung');
   const src = (json.sources || []).find((s) => s.id === w.source_id) || json.sources?.[0] || {};
+  const origin = originOf(w, json.sources, ['temp', 'dew', 'rh', 'precip60', 'condition', 'visibility', 'wind']);
+  // Entfernung immer zum Einsatzgebiet (bei gezielter Stationswahl liefert die API keine Entfernung)
+  for (const o of Object.values(origin)) {
+    const s = (json.sources || []).find((x) => x.id === o?.id);
+    if (o && s?.lat != null) o.distanceM = Math.round(distM(loc, s));
+  }
   return {
     timestamp: w.timestamp,
     temp: w.temperature, dew: w.dew_point, rh: w.relative_humidity,
     precip10: w.precipitation_10, precip30: w.precipitation_30, precip60: w.precipitation_60,
     condition: w.condition, visibility: w.visibility, wind: w.wind_speed_10,
-    station: src.station_name || null, distanceM: src.distance ?? null, observationType: src.observation_type || null,
+    station: src.station_name || null, distanceM: origin.temp?.distanceM ?? src.distance ?? null, observationType: src.observation_type || null,
+    origin, chosenStation: stationId || null,
   };
+}
+
+export const distM = (a, b) => {
+  const R = 6371e3; const r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r; const dLon = (b.lon - a.lon) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+};
+
+// --- Stationswahl: Messstationen im Umkreis mit Entfernung und Höhe ---
+export async function fetchStations(loc, maxDistM = 40000) {
+  const p = new URLSearchParams({ lat: String(loc.lat), lon: String(loc.lon), max_dist: String(maxDistM) });
+  const json = await fetchJson(`${BASE}/sources?${p}`);
+  return (json.sources || []).map((s) => ({ ...stationOf(s), lat: s.lat, lon: s.lon, lastRecord: s.last_record || null }));
+}
+
+// Beste Station: nächstgelegene aktuelle Messstation; Höhenunterschiede zählen mit (100 m ≈ 10 km), damit z. B.
+// für Harzrand-Orte keine Gipfelstation gewählt wird. Ohne bekannte Ortshöhe zählt nur die Entfernung.
+export function chooseStation(stations, elevation = null, now = Date.now()) {
+  const live = stations.filter((s) => ['synop', 'current'].includes(s.type) && s.dwdId && (!s.lastRecord || now - Date.parse(s.lastRecord) < 6 * 3600e3));
+  if (!live.length) return null;
+  const score = (s) => (s.distanceM ?? 1e9) / 1000 + (elevation != null && s.heightM != null ? Math.max(0, Math.abs(s.heightM - elevation) - 50) / 10 : 0);
+  const best = [...live].sort((a, b) => score(a) - score(b))[0];
+  const nearest = [...live].sort((a, b) => (a.distanceM ?? 1e9) - (b.distanceM ?? 1e9))[0];
+  return { ...best, nearest: nearest.dwdId === best.dwdId ? null : { name: nearest.name, distanceM: nearest.distanceM, heightM: nearest.heightM } };
 }
 
 // --- Stündliche Werte: gemessene Vergangenheit + MOSMIX-Prognose ---
@@ -40,6 +89,12 @@ export async function fetchHourly(loc, hoursBack = 24, hoursAhead = 168) {
       precip: w.precipitation, condition: w.condition, prob: w.precipitation_probability ?? null,
       station: s.station_name, type: s.observation_type,
     };
+    if (s.observation_type !== 'forecast') {
+      // Station je Messgröße nur vermerken, wenn sie von der Hauptstation abweicht
+      const o = originOf(w, json.sources, ['temp', 'dew', 'precip', 'condition']);
+      const diff = Object.fromEntries(Object.entries(o).filter(([, v]) => v && v.name !== s.station_name).map(([k, v]) => [k, v.name]));
+      if (Object.keys(diff).length) row.stations = diff;
+    }
     (s.observation_type === 'forecast' ? fc : obs).push(row);
   }
   const fsrc = (json.sources || []).find((s) => s.observation_type === 'forecast');

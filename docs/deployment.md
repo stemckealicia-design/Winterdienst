@@ -19,7 +19,7 @@ Summe: **ca. 7,10 € brutto im Monat** (mit eigener Domain ca. 8 €).
 
 Warum dieser Weg: Ein kleiner Server mit lokaler Datenbank ist für einen Dienst, der rund um die Uhr Daten abruft, am einfachsten und am berechenbarsten. Angebote mit „Schlafmodus“ (z. B. kostenlose Render-Instanzen) sind ungeeignet, weil die Überwachung dort pausiert. Ist der CX23 nicht bestellbar, passt auch der **CAX11** (ARM, ca. 6,49 € netto inkl. IPv4); alle Bausteine (Node, Caddy, rclone, Kartenwerkzeug) gibt es auch für ARM, die Einrichtung ist identisch.
 
-Wartung: Sicherheitsupdates installiert der Server selbst (Neustart bei Bedarf um 13:10 Uhr, ca. 1 Minute). Die Datenbank wird täglich gesichert – auf dem Server (7 Tage) und außer Haus (7 Tage + 12 Monatsstände). Neue App-Versionen spielt ein einziger Befehl ein (siehe unten).
+Wartung: Sicherheitsupdates installiert der Server selbst (Neustart bei Bedarf um 13:10 Uhr, ca. 1 Minute). Die Datenbank wird täglich gesichert – auf dem Server (7 Tage) und außer Haus (7 Tage + 12 Monatsstände). Neue App-Versionen werden in der App freigegeben (*Einstellungen → Version und Aktualisierung*) – auch vom iPhone, ohne Konsole (siehe unten).
 
 ---
 
@@ -117,13 +117,31 @@ Weitere Geräte genauso anmelden. Ein Gerät abmelden: dort *Push hier abmelden*
 
 ---
 
+## Updates über die App
+
+Neue Versionen erscheinen in der App unter *Einstellungen → Version und Aktualisierung* (geprüft alle 15 Minuten oder mit *Jetzt prüfen*). *Update installieren* (Admin-Token nötig) startet auf dem Server innerhalb einer Minute:
+
+1. Sicherung der Datenbank (auf dem Server als `data/backup/vor-update-<version>.db`, die letzten 3 bleiben; außer Haus wie die tägliche Sicherung)
+2. Bauen der neuen Version – die bisherige läuft dabei weiter; scheitert das Bauen, bleibt alles unverändert
+3. Umschalten und Funktionsprüfung (App antwortet mit der neuen Version, Datenbank lesbar, HTTPS erreichbar)
+4. Bei Fehlschlag automatisch zurück zur bisherigen Version; besteht auch diese die Prüfung nicht, wird zusätzlich die Datenbank aus der Sicherung von Schritt 1 zurückgespielt
+
+Ergebnis, installierte Version und letztes erfolgreiches Update stehen in den Einstellungen. Installiert werden nur neuere Stände des GitHub-Zweigs, den der Server verfolgt; die App selbst hat keinen Zugriff auf Docker, sie legt nur den Wunsch ab (`data/update/`), den der Update-Agent (`deploy/update-agent.sh`, cron, root) prüft und ausführt.
+
+**Einmalig auf einem bestehenden Server einrichten** (Server, die mit dem aktuellen Einrichtungsskript angelegt werden, haben den Agenten bereits) – in der Hetzner-Konsole:
+
+```bash
+cd /opt/winterdienst && git pull && bash deploy/update-agent.sh setup
+```
+
 ## Betrieb und Wartung
 
 Anmelden per SSH (`ssh root@<server-ip>`) oder über die *Konsole* in der Hetzner-Oberfläche.
 
 | Aufgabe | Befehl |
 |---|---|
-| Neue Version einspielen | `cd /opt/winterdienst && bash deploy/update.sh` |
+| Neue Version sofort einspielen (ohne App) | `bash /opt/winterdienst/deploy/update.sh` |
+| Protokoll der Updates | `tail -50 /var/log/winterdienst-update.log` |
 | Protokoll ansehen | `cd /opt/winterdienst && docker compose logs --tail 100 winterdienst` |
 | Protokoll der Ersteinrichtung | `cat /var/log/winterdienst-install.log` |
 | Live-Prüfung aller Quellen | `cd /opt/winterdienst && docker compose exec winterdienst npm run check-sources` |
@@ -162,6 +180,6 @@ Die Geräte melden Push danach einmal neu an (neue Push-Schlüssel).
 
 Geheimnisse gehören nur in `.env` auf dem Server (Rechte 600), nie ins Repository.
 
-## Spätere Erweiterung: SWSMOS
+## Straßenwetter (SWSMOS)
 
-Die Straßenwetter-Prognose des DWD (SWSMOS) ist zurückgestellt. Die Recherche steht in [`strassenwetter.md`](strassenwetter.md). Die Risikoengine nimmt zusätzliche Quellen als eigene Zeitreihe auf (`src/sources/`, Eintrag in `monitor.js`); am Server ändert sich dafür nichts.
+Stufe 1 ist aktiv: Die App prüft täglich, welche Straßenwetterstationen des DWD im Umkreis von 30 km um jedes Einsatzgebiet liegen und ob der neueste Prognoselauf Werte für sie enthält (*Datenquellen → Stationen je Einsatzgebiet*). Dabei werden kurze Formatproben gespeichert. Fahrbahntemperatur und Fahrbahnzustand fließen erst in Stufe 2 in Anzeige und Bewertung ein – nach Prüfung der tatsächlichen Abdeckung und des Dateiformats. Recherche: [`strassenwetter.md`](strassenwetter.md).

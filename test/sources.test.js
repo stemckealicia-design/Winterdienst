@@ -49,7 +49,7 @@ test('Nachrichten: Relevanz, Region, Duplikat-Cluster, Zeitbezug (SIMULIERTE Mel
   const items = parseFeed(RSS, { id: 'g', name: 'Google News', kind: 'search', regional: false });
   assert.equal(items.length, 4);
   assert.equal(items[0].source, 'regionalHeute.de');
-  const out = processItems(items, { now: Date.parse('2026-01-15T12:00:00Z') });
+  const out = processItems(items, { now: Date.parse('2026-01-15T12:00:00Z'), areas: [{ name: 'Braunschweig', lat: 52.27, lon: 10.53 }, { name: 'Goslar (Harz)', lat: 51.9, lon: 10.43 }] });
   assert.equal(out.length, 3, 'Sportmeldung ausgefiltert');
   assert.equal(out[0].cluster, out[1].cluster, 'gleiche Meldung zweier Portale wird gebündelt');
   assert.equal(out[0].temporal, 'past');
@@ -62,4 +62,34 @@ test('Schwache Begriffe allein lösen keine Relevanz aus', () => {
   assert.equal(matchTerms('Glatt gewonnen: Wolfsburg siegt').relevant, false);
   assert.equal(matchTerms('Überfrierende Nässe auf der A2').relevant, true);
   assert.equal(classifyTemporal('Derzeit Chaos auf den Straßen', new Date().toISOString()), 'current');
+});
+
+test('Nachrichten: nur mit Bezug zu aktiven Einsatzgebieten (SIMULIERTE Meldungen)', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const it = (title, extra = {}) => ({ title, description: '', url: `https://n.example/${encodeURIComponent(title)}`, source: 'Test', publishedAt: '2026-12-22T08:00:00Z', ...extra });
+  const areas = [{ name: 'Braunschweig', lat: 52.2689, lon: 10.5268 }, { name: 'Wolfenbüttel', lat: 52.1622, lon: 10.5372 }, { name: 'Salzgitter', lat: 52.1548, lon: 10.3335 }];
+  const rejected = [];
+  const out = processItems([
+    it('Glättewarnung für die Stadt Ingolstadt, den Kreis Freising und weitere Gebiete'),
+    it('Glättewarnung für die Stadt Salzgitter, den Kreis Goslar und weitere Gebiete'),
+    it('Glatteis im Landkreis Wolfenbüttel: Streudienst im Einsatz'),
+    it('Schneefall: Unfall auf der A39 bei Cremlingen'),
+    it('DWD warnt: Wintereinbruch in Niedersachsen mit Schneefall'),
+    it('Eisregen in Bayern und Hessen – DWD warnt'),
+    it('Wintereinbruch in Ostfriesland und Niedersachsen'),
+    it('Glätte in Wolfsburg'), // Wolfsburg ist hier kein aktives Einsatzgebiet
+    it('A2: Glätte – Fahrbahn gesperrt', { coord: { lat: 52.36, lon: 10.62 }, road: 'A2' }), // bei Braunschweig
+    it('A2: Glätte – Fahrbahn gesperrt bei Bielefeld', { coord: { lat: 52.02, lon: 8.53 }, road: 'A2' }),
+  ], { now, areas, rejected });
+  const titles = out.map((n) => n.title);
+  assert.deepEqual(titles, [
+    'Glättewarnung für die Stadt Salzgitter, den Kreis Goslar und weitere Gebiete',
+    'Glatteis im Landkreis Wolfenbüttel: Streudienst im Einsatz',
+    'Schneefall: Unfall auf der A39 bei Cremlingen',
+    'DWD warnt: Wintereinbruch in Niedersachsen mit Schneefall',
+    'A2: Glätte – Fahrbahn gesperrt',
+  ]);
+  assert.ok(out[3].regions[0].includes('überregional'));
+  assert.match(out[4].regions[0], /^Braunschweig \(\d+ km\)$/);
+  assert.equal(rejected.length, 5);
 });

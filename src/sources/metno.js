@@ -50,5 +50,7 @@ export function normalizeMet(json) {
     cloud: rows.map((t) => d(t, 'cloud_area_fraction')),
     validUntil: times.at(-1) || null, derivedSnow: true,
     updatedAt: json.properties.meta?.updated_at || null,
+    // Geländehöhe des Punkts (Höhenmodell von MET Norway) – für die Wahl einer passenden Messstation
+    elevation: Number.isFinite(json.geometry?.coordinates?.[2]) ? json.geometry.coordinates[2] : null,
   };
 }

@@ -1,6 +1,11 @@
 services:
   winterdienst:
-    build: .
+    image: winterdienst:current   # das vorherige Abbild hält der Update-Agent als winterdienst:previous (Rückfall)
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        GIT_DATE: ${GIT_DATE:-}
     restart: unless-stopped
     env_file: .env
     volumes:

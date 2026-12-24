@@ -1,5 +1,5 @@
 // Service Worker: App-Hülle offline verfügbar; Daten immer frisch vom Server (kein Zwischenspeichern von /api).
-const CACHE = 'wd-shell-v4';
+const CACHE = 'wd-shell-v5';
 const SHELL = ['/', '/index.html', '/app.css', '/app.js', '/js/theme.js', '/js/util.js', '/js/wx.js', '/js/timeline.js', '/js/models.js', '/js/map.js', '/js/radar.js', '/js/tech.js', '/fonts/inter-tight-latin.woff2', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

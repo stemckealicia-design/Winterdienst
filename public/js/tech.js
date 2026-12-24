@@ -122,12 +122,51 @@ export async function vQuellen() {
     <div class="sec"><div class="sec-head"><h2>Aktualität je Einsatzgebiet</h2><span class="mute">● aktuell · ◌ veraltet · ┄ noch nie</span></div>
       <div class="scroll"><table class="matrix"><thead><tr><th>Quelle</th><th>Prüfstatus</th>${locs.map((l) => `<th>${esc(l.name)}</th>`).join('')}</tr></thead><tbody>
       ${perLoc.map((src) => `<tr><td>${esc(SRC[src] || src)}</td><td>${ver(src)}</td>${locs.map((l) => `<td>${cell(src, l)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+    ${stationsHTML(s)}
     <div class="sec"><div class="sec-head"><h2>Regionale Quellen und Nachrichten</h2></div>
       <div class="scroll"><table class="stack"><thead><tr><th>Quelle</th><th>Zustand</th><th>Letzter Erfolg</th><th class="n">Fehler in Folge</th><th>Letzter Fehler</th></tr></thead><tbody>
       ${glob.map((r) => `<tr><td data-l="Quelle">${esc(SRC[r.source] || s.feeds.find((f) => `news:${f.id}` === r.source)?.name || r.source)}</td><td data-l="Zustand">${r.stale ? '<span class="tag warn">veraltet</span>' : '<span class="tag">aktuell</span>'}</td><td data-l="Letzter Erfolg">${r.last_success ? esc(ago(r.last_success)) : 'nie'}</td><td class="n" data-l="Fehler in Folge">${r.consecutive_failures}</td><td class="s" data-l="Letzter Fehler">${esc(r.last_error || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Noch keine Abrufe.</td></tr>'}</tbody></table></div></div>
     <div class="sec"><details class="more"><summary>Modellkatalog</summary><div class="scroll"><table class="stack"><thead><tr><th>Modell</th><th>Anbieter</th><th>Familie</th><th>Auflösung</th><th>Reichweite</th></tr></thead><tbody>${Object.entries(s.models).map(([id, m]) => `<tr><td data-l="Modell">${esc(m.label)} <span class="dim">${esc(id)}</span></td><td data-l="Anbieter">${esc(m.provider)}</td><td data-l="Familie">${esc(s.families[m.family] || m.family)}</td><td data-l="Auflösung">${esc(m.res)}</td><td data-l="Reichweite">${esc(m.range)}</td></tr>`).join('')}</tbody></table></div></details>
       <p class="note">Quellen: Deutscher Wetterdienst (DWD Open Data, CC BY 4.0) – Warnungen, Messungen, Radar, MOSMIX; Bright Sky (brightsky.dev); MET Norway (CC BY 4.0); Open-Meteo.com (CC BY 4.0, gewerblich nur mit Schlüssel); Autobahn GmbH des Bundes; OpenStreetMap Nominatim (ODbL) für die Ortssuche; Nachrichten nur als Überschrift mit Link zur Originalquelle.</p></div>
   </div>`;
+}
+
+// Stationen je Einsatzgebiet, Prognosearchiv, Nachrichtenfilter
+const PV = { temp: 'Luft', dew: 'Taupunkt', rh: 'Feuchte', precip60: 'Niederschlag', condition: 'Wetter', visibility: 'Sicht', wind: 'Wind' };
+const AS = { mosmix: 'DWD MOSMIX', metno: 'MET Norway', app: 'Eigene Bewertung', swsmos: 'SWSMOS' };
+const km = (m) => (m === null || m === undefined ? '' : `${n1(m / 1000, m < 10000 ? 1 : 0)} km`);
+function stationsHTML(s) {
+  const st = s.stations; if (!st) return '';
+  const sw = st.swsmos;
+  const obsCell = (o, ch) => {
+    if (!o) return '<span class="dim">noch keine Messung</span>';
+    const parts = o.origin.length > 1
+      ? o.origin.map((x) => `<div>${esc(x.values.map((v) => PV[v] || v).join(', '))}: ${esc(x.name)} <span class="dim">${esc(km(x.distanceM))}</span></div>`).join('')
+      : `<div>${esc(o.station || '–')} <span class="dim">${esc(km(o.distanceM))}</span></div>`;
+    const why = ch?.nearest && o.chosen ? `<div class="dim s">wegen Höhenlage gewählt statt ${esc(ch.nearest.name)} (${esc(km(ch.nearest.distanceM))})</div>` : '';
+    const far = o.distanceM > 15000 ? '<div class="dim s">Station über 15 km entfernt – Werte nur eingeschränkt ortsgenau</div>' : '';
+    return parts + why + far;
+  };
+  const swCell = (list) => {
+    if (!sw) return '<span class="dim">Prüfung läuft (täglich)</span>';
+    if (!list) return '<span class="dim">–</span>';
+    if (!list.length) return `<span class="dim">keine Station im Umkreis von ${sw.radiusKm} km</span>`;
+    return list.slice(0, 3).map((x) => `<div>${esc(x.name || x.id)} <span class="dim">${esc(km(x.distanceM))}</span>${x.forecastRows > 0 ? ' <span class="tag">Prognose vorhanden</span>' : ''}</div>`).join('');
+  };
+  const a = s.archive; const nf = s.newsFilter;
+  return `<div class="sec"><div class="sec-head"><h2>Stationen je Einsatzgebiet</h2><span class="mute">woher die Werte stammen</span></div>
+      <div class="scroll"><table class="stack"><thead><tr><th>Gebiet</th><th>Messung</th><th>Prognosepunkt MOSMIX</th><th>Straßenwetter SWSMOS</th></tr></thead><tbody>
+      ${st.locations.map((l) => `<tr><td data-l="Gebiet"><b>${esc(l.name)}</b>${l.elevation != null ? `<div class="dim s">${esc(n1(l.elevation, 0))} m ü. NN</div>` : ''}</td><td data-l="Messung">${obsCell(l.observation, l.choice)}</td><td data-l="MOSMIX">${esc(l.mosmix?.station || '–')}${l.mosmix?.stationId ? ` <span class="dim">${esc(l.mosmix.stationId)}</span>` : ''}</td><td data-l="SWSMOS">${swCell(l.swsmos)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="note">Messwerte: Bright Sky füllt fehlende Werte der Hauptstation aus Nachbarstationen auf – dann ist je Messgröße die tatsächliche Station angegeben. SWSMOS: Straßenwetterstationen des DWD mit Prognosen für Fahrbahntemperatur und Fahrbahnzustand${sw ? `; Katalog ${sw.catalogueStations ?? '?'} Stationen, geprüft ${esc(fDmHm(sw.checkedAt))}${sw.probeError ? ` – Prognosedatei: ${esc(sw.probeError)}` : ''}` : ''}. Die Werte fließen noch nicht in die Bewertung ein.</p></div>
+    <div class="sec"><div class="grid">
+      <div class="c6"><div class="sec-head"><h2>Prognosearchiv</h2><span class="mute">für die spätere Auswertung</span></div>
+        <div class="row-list">${a.forecasts.map((f) => `<div class="row-item"><span>${esc(AS[f.source] || f.source)}</span><span class="end dim s">${f.n} Einträge seit ${esc(fDmHm(f.first))}</span></div>`).join('')}
+          <div class="row-item"><span>Messwerte (stündlich)</span><span class="end dim s">${a.observations.n ? `${a.observations.n} Stunden seit ${esc(fDmHm(a.observations.first))}` : 'noch keine'}</span></div></div>
+        <p class="note">Gespeichert werden je Lauf die Stundenwerte der nächsten 72 h, stündlich die eigene Bewertung (Stufe, Gefahrenfenster, Frostbeginn) und die gemessenen Stundenwerte mit Station – dauerhaft. Datenbank: ${esc(n1(a.db.bytes / 1e6, 1))} MB.</p></div>
+      <div class="c6"><div class="sec-head"><h2>Nachrichtenfilter</h2><span class="mute">${nf ? `zuletzt ${esc(ago(nf.at))}` : ''}</span></div>
+        <p class="s">Angezeigt werden nur Meldungen mit Bezug zu einem aktiven Einsatzgebiet (Ort, Gemeinde, Landkreis, Region) sowie überregionale Wetterentwicklungen in Niedersachsen/Norddeutschland ohne Schwerpunkt auf einer anderen Region. Autobahnmeldungen nur im Umkreis von 30 km.</p>
+        ${nf?.rejected?.length ? `<details class="more"><summary>${nf.rejected.length} winterrelevante Meldung${nf.rejected.length === 1 ? '' : 'en'} zuletzt verworfen</summary><div class="row-list">${nf.rejected.map((r) => `<div class="row-item"><div>${esc(r.title)}<div class="dim s">${esc(r.reason)}</div></div></div>`).join('')}</div></details>` : '<p class="mute s">Zuletzt nichts verworfen.</p>'}</div>
+    </div></div>`;
 }
 
 // ------------------------------------------------------------------ Ansicht: Einstellungen
@@ -177,9 +216,12 @@ export function vSettings() {
         ${numF('s-cd', 'Wiederholsperre h', s.cooldownHours)}${numF('s-eh', 'Früherer Beginn ab h', s.earlierStartHours)}${numF('s-si', 'Mehr Schnee ab cm', s.snowIncreaseCm, 0.1)}${numF('s-td', 'Kälter ab K', s.tempDropK, 0.1)}
       </div>
       <div><button class="btn primary" id="s-save" type="button">Einstellungen speichern</button> <span class="msg" id="s-msg"></span></div>
-      <div class="sec-head" style="margin-top:28px"><h2>Datensicherung</h2></div>
-      <p class="note">Der Server sichert täglich. Zusätzlich von Zeit zu Zeit (z. B. monatlich) eine Kopie herunterladen und außerhalb des Servers aufbewahren: Einsatzgebiete, Einstellungen, Verlauf und Rückmeldungen.</p>
-      <div><button class="btn" id="b-dl" type="button">Sicherung herunterladen</button> <span class="msg" id="b-msg"></span></div>
+    </div></div>
+    <div class="sec"><div class="grid">
+      <div class="c7"><div class="sec-head"><h2>Version und Aktualisierung</h2></div><div id="upd">Lade …</div></div>
+      <div class="c5"><div class="sec-head"><h2>Datensicherung</h2></div>
+        <p class="note">Der Server sichert täglich und vor jeder Aktualisierung. Zusätzlich von Zeit zu Zeit (z. B. monatlich) eine Kopie herunterladen und außerhalb des Servers aufbewahren: Einsatzgebiete, Einstellungen, Verlauf und Rückmeldungen.</p>
+        <div><button class="btn" id="b-dl" type="button">Sicherung herunterladen</button> <span class="msg" id="b-msg"></span></div></div>
     </div></div>
   </div>`;
   const msg = (id, text, kind) => { const m = $(id, el); m.textContent = text; m.className = `msg ${kind || ''}`; };
@@ -187,6 +229,7 @@ export function vSettings() {
   const TS = { sent: 'Testnachricht gesendet – sie sollte in wenigen Sekunden erscheinen.', no_channel: 'Kein Empfänger: zuerst Push auf einem Gerät aktivieren.', failed: 'Versand fehlgeschlagen – Details unter Verlauf.' };
   $('#t-send', el).onclick = async () => { try { const r = await api('/api/admin/test-notification', { method: 'POST' }); msg('#t-msg', TS[r.status] || `Status: ${r.status}`, r.status === 'sent' ? 'ok' : 'err'); } catch (e) { msg('#t-msg', e.message, 'err'); } };
   setupPush(el, o, msg);
+  renderUpdate(el);
   $('#b-dl', el).onclick = async () => {
     try { const b = await api('/api/admin/backup'); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = `winterdienst-${new Date().toISOString().slice(0, 10)}.db`; x.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); msg('#b-msg', 'Sicherung heruntergeladen.', 'ok'); } catch (e) { msg('#b-msg', e.message, 'err'); }
   };
@@ -273,4 +316,50 @@ async function setupPush(el, o, msg) {
     refresh();
   };
   refresh();
+}
+
+// ------------------------------------------------------------------ Version und Aktualisierung
+// Anzeige dessen, was der Update-Agent auf dem Server ermittelt; Installation nur nach Freigabe (Admin-Token).
+const RES = { ok: ['', 'erfolgreich'], running: ['m', 'läuft'], failed: ['warn', 'fehlgeschlagen'], rolled_back: ['warn', 'zurückgesetzt'] };
+let updTimer = null;
+async function renderUpdate(el) {
+  clearTimeout(updTimer);
+  const box = $('#upd', el); if (!box) return;
+  let u;
+  try { u = await api('/api/version'); } catch (e) { box.innerHTML = `<p class="mute">${esc(e.message)}</p>`; return; }
+  if (S.view !== 'einstellungen' || !document.body.contains(box)) return;
+  const short = (sha) => (sha && sha !== 'unknown' ? sha.slice(0, 7) : 'unbekannt');
+  const inst = u.installed;
+  const la = u.lastAttempt; const busy = u.running || u.pending;
+  const list = u.available?.commits || [];
+  box.innerHTML = `<dl class="kv">
+      <dt>Installiert</dt><dd>${esc(short(inst.commit))}${inst.date ? ` · ${esc(fDmHm(inst.date))}` : ''}${inst.subject ? `<div class="dim s">${esc(inst.subject)}</div>` : ''}</dd>
+      <dt>Letztes Update</dt><dd>${u.lastSuccess ? esc(fDmHm(u.lastSuccess.at)) : '–'}</dd>
+      ${la && la.result !== 'ok' || busy ? `<dt>Status</dt><dd>${busy ? `<span class="tag m">läuft</span> ${esc(u.pending ? 'Freigegeben – startet innerhalb einer Minute …' : la?.message || '')}` : `<span class="tag ${RES[la.result]?.[0] || ''}">${esc(RES[la.result]?.[1] || la.result)}</span> ${esc(la.message || '')} <span class="dim s">${esc(fDmHm(la.at))}</span>`}</dd>` : ''}
+    </dl>
+    ${!u.agent ? '<p class="note">Die automatische Aktualisierung ist auf dem Server noch nicht eingerichtet (einmaliger Schritt).</p>'
+      : `${list.length ? `<h3 class="sub-h">${list.length === 1 ? '1 neue Version' : `${list.length} neue Versionen`} verfügbar</h3>
+        <div class="row-list">${list.slice(0, 8).map((c) => `<div class="row-item"><div>${esc(c.subject)}<div class="dim s">${esc(fDmHm(c.date))} · ${esc(short(c.sha))}</div></div></div>`).join('')}</div>
+        ${list.length > 8 ? `<p class="dim s">… und ${list.length - 8} weitere</p>` : ''}`
+        : `<p class="mute s">Keine neue Version${u.available ? ` · geprüft ${esc(ago(u.available.checkedAt))}` : ''}${u.available?.error ? ` · ${esc(u.available.error)}` : ''}</p>`}
+      <div class="btns" style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">${list.length ? `<button class="btn primary" id="u-go" type="button"${busy ? ' disabled' : ''}>Update installieren</button>` : ''}<button class="btn ghost" id="u-chk" type="button"${busy ? ' disabled' : ''}>Jetzt prüfen</button></div>
+      <span class="msg" id="u-msg"></span>
+      <p class="note">Ablauf: Sicherung der Datenbank → neue Version bauen → Funktionsprüfung → bei Problemen automatisch zurück zur bisherigen Version. Dauer meist 3–6 Minuten; die App ist dabei nur kurz nicht erreichbar.</p>`}`;
+  const m = (t, k) => { const x = $('#u-msg', box); if (x) { x.textContent = t; x.className = `msg ${k || ''}`; } };
+  const go = $('#u-go', box);
+  if (go) go.onclick = async () => {
+    if (!confirm(`Update installieren?\n\n${list[0].subject}${list.length > 1 ? `\n(+ ${list.length - 1} weitere Änderungen)` : ''}`)) return;
+    try { await api('/api/admin/update', { method: 'POST', body: JSON.stringify({ sha: u.available.head || list[0].sha }) }); m('Freigegeben.', 'ok'); renderUpdate(el); } catch (e) { m(e.message, 'err'); }
+  };
+  const chk = $('#u-chk', box);
+  if (chk) chk.onclick = async () => {
+    try { await api('/api/admin/update/check', { method: 'POST' }); m('Wird geprüft …', 'ok'); updTimer = setTimeout(() => renderUpdate(el), 70e3); } catch (e) { m(e.message, 'err'); }
+  };
+  // Während eines Updates regelmäßig nachsehen; ist eine neue Version aktiv, die Seite neu laden (neue App-Dateien)
+  if (busy) {
+    updTimer = setTimeout(async () => {
+      try { const v = await api('/api/version'); if (v.installed.commit !== inst.commit && !v.running) { location.reload(); return; } } catch { /* Neustart läuft */ }
+      renderUpdate(el);
+    }, 10e3);
+  }
 }

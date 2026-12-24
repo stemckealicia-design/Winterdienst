@@ -16,6 +16,7 @@ import { sendTest } from './notify/notifier.js';
 import { createAndSendReport } from './report.js';
 import * as monitor from './monitor.js';
 import { aiEnabled } from './sources/newsAi.js';
+import { appVersion, updateInfo, requestUpdate, requestCheck } from './update.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.pbf': 'application/x-protobuf' };
@@ -166,6 +167,28 @@ function locationDetail(id) {
   };
 }
 
+// Stationen je Einsatzgebiet: Messung (Herkunft je Messgröße), MOSMIX-Prognosepunkt, SWSMOS-Straßenwetter
+function stationInfo() {
+  const cov = db.latestSnapshot(0, 'swsmos_coverage');
+  return {
+    swsmos: cov ? { checkedAt: cov.data.checkedAt, radiusKm: cov.data.radiusKm, catalogueStations: cov.data.catalogue?.stations ?? null, file: cov.data.probe?.file || null, fileDate: cov.data.probe?.fileDate || null, probeError: cov.data.probe?.error || null } : null,
+    locations: db.listLocations({ activeOnly: true }).map((l) => {
+      const obs = db.latestSnapshot(l.id, 'observations')?.data;
+      const mos = db.latestSnapshot(l.id, 'mosmix')?.data?.series;
+      const sw = cov?.data.locations?.find((x) => x.id === l.id);
+      const origin = {};
+      for (const [k, o] of Object.entries(obs?.origin || {})) if (o?.name) (origin[o.name] ||= { name: o.name, distanceM: o.distanceM, heightM: o.heightM, values: [] }).values.push(k);
+      return {
+        id: l.id, name: l.name, elevation: l.meta.elevation ?? null,
+        observation: obs ? { station: obs.station, distanceM: obs.distanceM, chosen: !!obs.chosenStation, origin: Object.values(origin) } : null,
+        choice: l.meta.obsStation || null,
+        mosmix: mos ? { station: mos.station || null, stationId: mos.stationId || l.meta.mosmixId || null } : null,
+        swsmos: sw ? sw.stations.map(({ id, name, distanceM, height, forecastRows }) => ({ id, name, distanceM, height, forecastRows })) : null,
+      };
+    }),
+  };
+}
+
 function sources() {
   const rows = db.listSourceStatus();
   const locs = Object.fromEntries(db.listLocations().map((l) => [l.id, l.name]));
@@ -178,6 +201,8 @@ function sources() {
     }),
     verification: Object.fromEntries([...new Set(rows.map((r) => r.source))].map((src) => [src, verification(rows.filter((r) => r.source === src))])),
     plan: planInfo(), lastCheck: lastCheck(),
+    stations: stationInfo(), archive: { ...db.archiveStats(), db: db.dbSize() },
+    newsFilter: (() => { try { return JSON.parse(db.getMeta('news_filter') || 'null'); } catch { return null; } })(),
     intervals, models: MODEL_CATALOG, families: FAMILY_LABEL,
     feeds: DEFAULT_FEEDS.map(({ id, name, kind, verified }) => ({ id, name, kind, verified: verified !== false })), roads: AUTOBAHN_ROADS,
   };
@@ -192,6 +217,7 @@ async function api(req, res, url) {
   if (p === '/api/news' && m === 'GET') return send(res, 200, { news: db.recentNews(Number(url.searchParams.get('hours')) || 72, 150) });
   if (p === '/api/history' && m === 'GET') return send(res, 200, { changes: db.listChanges({ limit: 150 }), notifications: db.listNotifications(100) });
   if (p === '/api/sources' && m === 'GET') return send(res, 200, sources());
+  if (p === '/api/version' && m === 'GET') return send(res, 200, updateInfo());
   if (p === '/api/map' && m === 'GET') return send(res, 200, mapData());
   if (p === '/api/reports' && m === 'GET') return send(res, 200, { reports: db.listReports(20) });
   if (p === '/api/feedback' && m === 'GET') return send(res, 200, { feedback: db.listFeedback(200), stats: db.feedbackStats(), outcomes: db.FEEDBACK_OUTCOMES });
@@ -241,6 +267,8 @@ async function api(req, res, url) {
     }
     if (p === '/api/admin/push/unsubscribe' && m === 'POST') { const b = await readBody(req); if (b.endpoint) db.deletePushSubscription({ endpoint: String(b.endpoint) }); return send(res, 200, { ok: true }); }
     if (p === '/api/admin/push/status' && m === 'POST') { const b = await readBody(req); return send(res, 200, { registered: !!(b.endpoint && db.hasPushSubscription(String(b.endpoint))) }); }
+    if (p === '/api/admin/update' && m === 'POST') return send(res, 202, requestUpdate((await readBody(req)).sha));
+    if (p === '/api/admin/update/check' && m === 'POST') return send(res, 202, requestCheck());
     if (p === '/api/admin/backup' && m === 'GET') {
       // Sicherung zum Herunterladen (Kopie außerhalb des Servers). Enthält keine Geheimnisse aus .env.
       const tmp = join(tmpdir(), `wd-backup-${process.pid}-${Date.now()}.db`);
@@ -250,7 +278,7 @@ async function api(req, res, url) {
     if (p === '/api/admin/push/devices' && m === 'GET') return send(res, 200, { devices: db.pushDevices() });
     if ((r = p.match(/^\/api\/admin\/push\/devices\/(\d+)$/)) && m === 'DELETE') { db.deletePushSubscription({ id: Number(r[1]) }); return send(res, 204, ''); }
     if ((r = p.match(/^\/api\/admin\/run\/(\w+)$/)) && m === 'POST') {
-      const jobs = { warnings: monitor.jobWarnings, models: monitor.jobModels, observations: monitor.jobObservations, radar: monitor.jobRadar, mosmix: monitor.jobMosmix, metno: monitor.jobMetNorway, regionRadar: monitor.jobRegionRadar, mapWarnings: monitor.jobMapWarnings, news: monitor.jobNews, health: monitor.jobHealth };
+      const jobs = { warnings: monitor.jobWarnings, models: monitor.jobModels, observations: monitor.jobObservations, radar: monitor.jobRadar, mosmix: monitor.jobMosmix, metno: monitor.jobMetNorway, regionRadar: monitor.jobRegionRadar, swsmos: monitor.jobSwsmos, mapWarnings: monitor.jobMapWarnings, news: monitor.jobNews, health: monitor.jobHealth };
       if (!jobs[r[1]]) return send(res, 404, { error: 'Job unbekannt' });
       await jobs[r[1]]();
       return send(res, 200, { ok: true });
@@ -342,6 +370,11 @@ export function createApp() {
   return createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
+      // Lebenszeichen für die Funktionsprüfung nach Updates: Version + Datenbank lesbar (keine Wetterdaten-Prüfung)
+      if (url.pathname === '/livez') {
+        let ok = false; try { ok = db.getDb().prepare('SELECT COUNT(*) AS n FROM locations').get().n >= 0; } catch { ok = false; }
+        return send(res, ok ? 200 : 503, { ok, commit: appVersion().commit });
+      }
       if (url.pathname === '/healthz') {
         const s = sources().status.filter((x) => ['warnings', monitor.sourcePlan().primary].includes(x.source));
         const ok = s.length > 0 && s.every((x) => !x.stale);

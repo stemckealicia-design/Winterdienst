@@ -214,7 +214,7 @@ Die App pingt alle 5 Minuten. Sie sendet einen `/fail`-Ping mit Begründung, wen
 
 ```bash
 npm install
-npm test              # 59 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
+npm test              # 68 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
 npm run demo          # Dashboard mit SIMULIERTEN Daten (DEMO-Banner), ohne Internet
 DEMO_SCENARIO=ice npm run demo   # Szenarien: calm, snow, ice, night, outage; DEMO_FREE=1 = kostenloser Betrieb
 npm run check-sources # Live-Prüfung aller Quellen (siehe docs/produktivpruefung.md)
@@ -242,7 +242,7 @@ public/              Dashboard (PWA): app.js steuert; js/ wx (Texte, Icons), rad
   vendor/            MapLibre GL und PMTiles (BSD-3), lokal ausgeliefert
   map/               Kartenstile und Schriften (Noto Sans, OFL)
 scripts/             demo, check-sources, map:fetch (Kartendaten), map:style (Kartenstil), push:keys (VAPID), backup
-deploy/              cloud-init.yaml (Ersteinrichtung), install.sh, update.sh, backup.sh (Sicherung inkl. außer Haus)
+deploy/              user-data.sh/cloud-init.yaml (Ersteinrichtung), install.sh, update-agent.sh (Updates mit Sicherung und Rückfall), backup.sh (Sicherung inkl. außer Haus)
 docs/                Quellenmatrix, Deployment, Straßenwetter, Produktivprüfung
 test/                Tests
 ```

@@ -4,3 +4,5 @@ data/*.db*
 data/source-check.json
 screenshots/
 data/map/
+data/update/
+data/backup/

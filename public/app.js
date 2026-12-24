@@ -428,6 +428,17 @@ function newsTeaser() {
   return `<a class="teaser" href="#lagebild">${ui('news', 26)}<span style="flex:1;min-width:0"><b>${lead ? esc(lead.title) : 'Lagebild'}</b><small>${lead ? `${esc(lead.source || '')}${lead.published_at ? ` · ${esc(when(lead.published_at))}` : ''}${live.length > 1 ? ` · ${live.length - 1} weitere Meldung${live.length > 2 ? 'en' : ''}` : ''}` : 'Keine aktuellen regionalen Meldungen'}</small></span><span class="go">${ui('chevRight', 20)}</span></a>`;
 }
 
+// Herkunft der Messwerte: Station mit Entfernung; stammen Luft und Taupunkt aus verschiedenen Stationen, beide nennen
+function srcNote(cur) {
+  if (!cur || cur.temp === null || cur.temp === undefined || !cur.station) return '';
+  const km = (m) => (m === null || m === undefined ? '' : ` (${n1(m / 1000, 0)} km)`);
+  const t = cur.origin?.temp; const d = cur.origin?.dew;
+  const txt = t && d && t.name !== d.name
+    ? `Luft: ${t.name}${km(t.distanceM)} · Taupunkt: ${d.name}${km(d.distanceM)}`
+    : `Messstation ${cur.station.replace(/\s*\(DEMO\)/, '')}${km(cur.distanceM)}`;
+  return `<p class="note src-note">${esc(txt)}</p>`;
+}
+
 function vWetter() {
   const el = $('#v-wetter'); const st = locState(); const a = st.a; const main = mainHazard(a);
   const h0 = a?.hourly?.[0]; const cur = a?.current;
@@ -439,7 +450,7 @@ function vWetter() {
     <div class="side lv lv-${shownLevel(st, main)}">
       <div class="page" style="padding-top:22px">
         ${a ? `<section class="vals" aria-label="Aktuelle Werte">${val(hasCur ? cur.temp : h0?.temp, 'Luft', hasCur ? 'gemessen' : 'Prognose')}${val(hasDew ? cur.dew : h0?.dew, 'Taupunkt', hasDew ? 'gemessen' : 'Prognose')}${val(h0?.ground, 'Boden', 'berechnet')}</section>
-        <p class="why">${esc(whySentence(a, main))}</p>${factsHTML(st, main)}` : '<p class="empty">Noch keine Bewertung für diesen Ort – keine Entwarnung.</p>'}
+        ${srcNote(cur)}<p class="why">${esc(whySentence(a, main))}</p>${factsHTML(st, main)}` : '<p class="empty">Noch keine Bewertung für diesen Ort – keine Entwarnung.</p>'}
         <section class="sec"><h2>Die nächsten Stunden</h2><div style="margin-top:12px">${hoursHTML(a)}</div></section>
         ${a?.hourly?.length ? `<section class="sec"><h2>Nächste 36 Stunden</h2><div class="sub">${esc(curveRange((a.hourly || []).slice(0, 37)))}</div><div class="curve" id="curve"></div></section>` : ''}
         <section class="sec"><h2>Einsatzgebiete</h2>${regionsHTML()}</section>

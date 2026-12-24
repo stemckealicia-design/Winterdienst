@@ -2,7 +2,9 @@
 import { config, intervals, staleAfter } from './config.js';
 import * as db from './db.js';
 import { fetchModels } from './sources/openmeteo.js';
-import { fetchCurrent, fetchHourly, fetchRadar, fetchAlerts, mosmixAsSeries } from './sources/brightsky.js';
+import { fetchCurrent, fetchHourly, fetchRadar, fetchAlerts, mosmixAsSeries, fetchStations, chooseStation } from './sources/brightsky.js';
+import { archiveApp, archiveRun, archiveObs, threeHourKey } from './archive.js';
+import { checkCoverage } from './sources/swsmos.js';
 import { fetchMosmixKmz, mosmixKmlAsSeries } from './sources/mosmixKmz.js';
 import { fetchMetNorway } from './sources/metno.js';
 import { MODEL_CATALOG, DEFAULT_MODELS } from './sources/models.js';
@@ -20,7 +22,7 @@ import { fetchWithRetry } from './http.js';
 const SOURCE_LABEL = {
   warnings: 'Amtliche DWD-Warnungen', observations: 'DWD-Stationsmessung', radar: 'DWD-Radar/Nowcast',
   models: 'Wettermodelle (Open-Meteo)', mosmix: 'DWD MOSMIX', metno: 'MET Norway', news: 'Regionale Nachrichten',
-  regionRadar: 'Radarbild Region', mapWarnings: 'Warngebiete (Karte)',
+  regionRadar: 'Radarbild Region', mapWarnings: 'Warngebiete (Karte)', swsmos: 'DWD SWSMOS Straßenwetter',
 };
 
 // Betriebsart: Welche Quelle ist die primäre Prognose? Welche Modellfamilien werden erwartet?
@@ -91,9 +93,31 @@ export async function jobWarnings() {
   });
 }
 
+// Messstation je Ort einmal täglich neu wählen (Entfernung + Höhenunterschied); Ergebnis in loc.meta.obsStation
+async function stationFor(loc) {
+  const m = loc.meta.obsStation;
+  if (m && Date.now() - Date.parse(m.checkedAt) < 24 * 3600e3) return m;
+  try {
+    const st = chooseStation(await fetchStations(loc), loc.meta.elevation ?? null);
+    const v = st ? { dwdId: st.dwdId, name: st.name, distanceM: st.distanceM, heightM: st.heightM, nearest: st.nearest, checkedAt: new Date().toISOString() }
+      : { dwdId: null, checkedAt: new Date().toISOString() };
+    db.updateLocation(loc.id, { meta: { obsStation: v } });
+    return v;
+  } catch (e) { log(`[observations] Stationswahl ${loc.name}: ${e.message}`); return m || null; }
+}
+
+// Gezielt nur abweichen, wenn die Höhe eine andere als die nächstgelegene Station nahelegt; sonst Standardwahl
+export async function fetchObservation(loc) {
+  const st = await stationFor(loc);
+  if (st?.dwdId && st.nearest) {
+    try { return await fetchCurrent(loc, st.dwdId); } catch (e) { log(`[observations] Station ${st.name}: ${e.message} – nutze nächstgelegene`); }
+  }
+  return fetchCurrent(loc);
+}
+
 export async function jobObservations() {
   await perLocation('observations', async (loc, done) => {
-    const cur = await fetchCurrent(loc);
+    const cur = await fetchObservation(loc);
     db.saveSnapshot(loc.id, 'observations', cur);
     done(cur.timestamp);
     await reassess(loc, 'observations');
@@ -148,6 +172,8 @@ async function loadMosmix(loc) {
     }
   }
   db.saveSnapshot(loc.id, 'mosmix', { series, observations: r.observations });
+  archiveObs(loc.id, r.observations);
+  if (series) archiveRun(loc.id, 'mosmix', series.issued || null, series, { station: series.station || null, origin: series.origin || null });
   return series;
 }
 
@@ -168,6 +194,8 @@ export async function jobMetNorway() {
   await perLocation('metno', async (loc, done) => {
     const series = await fetchMetNorway(loc);
     db.saveSnapshot(loc.id, 'metno', { series });
+    if (series.elevation != null && loc.meta.elevation !== series.elevation) db.updateLocation(loc.id, { meta: { elevation: series.elevation } });
+    if (series.updatedAt) archiveRun(loc.id, 'metno', threeHourKey(series.updatedAt), series, { updatedAt: series.updatedAt });
     done(series.updatedAt);
     await reassess(loc, 'metno');
     return series.updatedAt;
@@ -185,6 +213,15 @@ export async function jobRegionRadar() {
   } catch (e) { db.markSource('regionRadar', 0, false, { error: e.message }); log('[regionRadar]', e.message); }
 }
 
+// SWSMOS-Straßenwetter: tägliche Abdeckungsprüfung (Stationen nahe der Einsatzgebiete + Formatprobe)
+export async function jobSwsmos() {
+  try {
+    const r = await checkCoverage(db.listLocations());
+    db.saveSnapshot(0, 'swsmos_coverage', r);
+    db.markSource('swsmos', 0, !r.probe.error, { error: r.probe.error, dataTime: r.probe.fileDate || null });
+  } catch (e) { db.markSource('swsmos', 0, false, { error: e.message }); log('[swsmos]', e.message); }
+}
+
 // Warngebiete (Kreisebene) für die Karte – ergänzend zur ortsgenauen Warnabfrage
 export async function jobMapWarnings() {
   const locs = db.listLocations({ activeOnly: true });
@@ -200,7 +237,7 @@ export async function jobMapWarnings() {
 export async function jobNews() {
   const settings = db.getSettings();
   const locs = db.listLocations();
-  const extraRegions = locs.map((l) => l.name.replace(/\s*\(.*\)/, ''));
+  const areas = locs.filter((l) => l.active).map(({ name, lat, lon }) => ({ name, lat, lon }));
   const known = db.recentNews(120, 500).map((n) => ({ id: n.id, title: n.title, source: n.source, cluster: n.cluster }));
   const raw = [];
   const feeds = [...DEFAULT_FEEDS, ...(settings.extraFeeds || [])];
@@ -212,7 +249,11 @@ export async function jobNews() {
     try { raw.push(...await fetchAutobahn(road)); db.markSource(`autobahn:${road}`, 0, true); ok++; } catch (e) { db.markSource(`autobahn:${road}`, 0, false, { error: e.message }); }
   }
   db.markSource('news', 0, ok > 0, { error: ok ? null : 'Alle Nachrichtenquellen fehlgeschlagen' });
-  const fresh = processItems(raw, { known, extraRegions }).filter((n) => !db.newsExists(n.id));
+  const rejected = [];
+  const fresh = processItems(raw, { known, areas, rejected }).filter((n) => !db.newsExists(n.id));
+  // Nachvollziehbarkeit des Filters (Datenquellen): zuletzt verworfene winterrelevante Meldungen
+  const seen = new Set();
+  db.setMeta('news_filter', JSON.stringify({ at: new Date().toISOString(), rejected: rejected.filter((r) => !seen.has(r.title) && seen.add(r.title)).slice(0, 25) }));
   for (const n of fresh) db.insertNews(n);
   if (fresh.length && aiEnabled()) {
     try {
@@ -280,6 +321,7 @@ export async function reassess(loc, trigger) {
     curr.level = [curr.level, ...curr.hazards.map((h) => h.level)].reduce((a, b) => (['green', 'yellow', 'orange', 'red'].indexOf(b) > ['green', 'yellow', 'orange', 'red'].indexOf(a) ? b : a));
   }
   db.saveAssessment(loc.id, curr);
+  archiveApp(loc.id, curr);
   if (!prev) {
     // Erstbewertung: nur Verlauf, gemeldet werden ausschließlich akute Lagen
     const first = detectChanges(null, curr, settings).filter((c) => ['red', 'orange'].includes(c.level));
@@ -373,7 +415,10 @@ export function startScheduler() {
   every('radar', intervals.radar, jobRadar, 45);
   every('news', intervals.news, jobNews, 60);
   every('health', 5, jobHealth, 120);
-  setInterval(() => { try { db.prune(); } catch (e) { log('prune', e.message); } }, 6 * 3600e3);
+  every('swsmos', 24 * 60, jobSwsmos, 180);
+  const prune = () => { try { db.prune(); } catch (e) { log('prune', e.message); } };
+  setTimeout(prune, 4 * 60e3); // kurz nach dem Start (z. B. Verdichtung nach einem Update), dann alle 6 h
+  setInterval(prune, 6 * 3600e3);
   log('Scheduler gestartet');
 }
 
@@ -383,6 +428,6 @@ export async function refreshLocation(loc) {
   if (sourcePlan().openMeteo) await one('models', async (l) => { const r = await fetchModels(l); db.saveSnapshot(l.id, 'models', r); });
   await one('mosmix', async (l) => { if (!await loadMosmix(l)) throw new Error('keine MOSMIX-Prognose'); });
   if (config.metNorway) await one('metno', async (l) => db.saveSnapshot(l.id, 'metno', { series: await fetchMetNorway(l) }));
-  await one('observations', async (l) => db.saveSnapshot(l.id, 'observations', await fetchCurrent(l)));
+  await one('observations', async (l) => db.saveSnapshot(l.id, 'observations', await fetchObservation(l)));
   await reassess(loc, 'models');
 }

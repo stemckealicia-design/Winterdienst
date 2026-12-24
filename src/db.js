@@ -122,6 +122,33 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback ON feedback(created_at);
 -- Push-Empfänger (Geräte). Endpunkte und Schlüssel verlassen den Server nie (keine API gibt sie aus).
+-- Jeweils vollständige aktuelle Bewertung je Ort (wird laufend überschrieben). Der Verlauf in „assessments“
+-- ist gedrosselt (Änderung oder alle 15 min) und schlank (ohne Stundenreihen) – siehe saveAssessment.
+CREATE TABLE IF NOT EXISTS assessment_latest (
+  location_id INTEGER PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  payload TEXT NOT NULL
+);
+-- Prognosearchiv (dauerhaft): je Ort und Quelle ein Eintrag je Prognoselauf (MOSMIX, MET Norway, SWSMOS)
+-- bzw. je Stunde für die eigene Bewertung („app“: Stufe, Gefahrenfenster, Frostbeginn, Stundenwerte 48 h).
+CREATE TABLE IF NOT EXISTS forecast_archive (
+  location_id INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  run TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY (location_id, source, run)
+);
+-- Messarchiv (dauerhaft): stündliche Messwerte je Ort mit Herkunftsstation
+CREATE TABLE IF NOT EXISTS obs_archive (
+  location_id INTEGER NOT NULL,
+  time TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY (location_id, time)
+);
+-- Interne Merker (z. B. einmalige Umstellungen, letzte Verdichtung)
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   endpoint TEXT NOT NULL UNIQUE,
@@ -156,10 +183,31 @@ export function openDb(path = config.dbPath) {
     const ins = db.prepare('INSERT INTO locations (name, lat, lon, postcode, active) VALUES (?,?,?,?,?)');
     for (const l of DEFAULT_LOCATIONS) ins.run(l.name, l.lat, l.lon, l.postcode, l.active);
   }
+  migrateAssessments();
   return db;
 }
 
 export const getDb = () => db;
+export function getMeta(key) { return db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value ?? null; }
+export function setMeta(key, value) { db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value)); }
+
+// Felder, die nur die aktuelle Anzeige braucht – im Verlauf entbehrlich (Stundenreihen stehen im Prognosearchiv)
+const HEAVY = ['hourly', 'daily', 'models', 'health', 'sun', 'families', 'current', 'nowcast', 'plan', 'modelsFetchedAt'];
+const slim = (a) => Object.fromEntries(Object.entries(a).filter(([k]) => !HEAVY.includes(k)));
+const hazardSig = (a) => JSON.stringify([a.level, !!a.complete, ...(a.hazards || []).map((h) => [h.hazard, h.level, h.start]), ...(a.measured || []).map((m) => [m.hazard, m.level])]);
+
+// Einmalige Umstellung bestehender Daten: aktuelle Bewertung übernehmen, alten Verlauf auf 15-Minuten-Raster
+// verdichten und verschlanken. Stufenwechsel bleiben zusätzlich in „changes“ erhalten.
+function migrateAssessments() {
+  if (getMeta('assessments_v2')) return;
+  db.exec(`INSERT OR IGNORE INTO assessment_latest (location_id, created_at, payload)
+    SELECT location_id, created_at, payload FROM assessments WHERE id IN (SELECT MAX(id) FROM assessments GROUP BY location_id)`);
+  db.exec(`DELETE FROM assessments WHERE id NOT IN (
+    SELECT MAX(id) FROM assessments GROUP BY location_id, substr(created_at, 1, 13), CAST(substr(created_at, 15, 2) AS INTEGER) / 15, level, complete)`);
+  db.prepare(`UPDATE assessments SET payload = json_remove(payload, ${HEAVY.map((k) => `'$.${k}'`).join(', ')}) WHERE json_valid(payload)`).run();
+  setMeta('assessments_v2', new Date().toISOString());
+  setMeta('vacuum_due', '1');
+}
 export const nowIso = () => new Date().toISOString();
 const parse = (s, d = null) => { try { return JSON.parse(s); } catch { return d; } };
 
@@ -227,9 +275,13 @@ export function setOutageNotified(source, locationId, v) {
 }
 
 // ---------- Snapshots (Rohdaten normalisiert) ----------
+// Unveränderte Lieferungen (z. B. gleicher MOSMIX-Lauf) werden nicht erneut gespeichert, nur der Abrufzeitpunkt
+// wird aktualisiert – die Aktualitätsprüfung bleibt damit korrekt.
 export function saveSnapshot(locationId, kind, payload) {
-  db.prepare('INSERT INTO snapshots (location_id, kind, fetched_at, payload) VALUES (?,?,?,?)')
-    .run(locationId, kind, nowIso(), JSON.stringify(payload));
+  const text = JSON.stringify(payload);
+  const last = db.prepare('SELECT id, payload FROM snapshots WHERE location_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(locationId, kind);
+  if (last && last.payload === text) { db.prepare('UPDATE snapshots SET fetched_at = ? WHERE id = ?').run(nowIso(), last.id); return; }
+  db.prepare('INSERT INTO snapshots (location_id, kind, fetched_at, payload) VALUES (?,?,?,?)').run(locationId, kind, nowIso(), text);
 }
 export function latestSnapshot(locationId, kind) {
   const r = db.prepare('SELECT * FROM snapshots WHERE location_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(locationId, kind);
@@ -237,13 +289,49 @@ export function latestSnapshot(locationId, kind) {
 }
 
 // ---------- Bewertungen ----------
+// Aktuelle Bewertung immer vollständig; Verlauf nur bei Änderung (Stufe, Vollständigkeit, Gefahren) oder alle 15 min.
+export const HISTORY_EVERY_MIN = 15;
 export function saveAssessment(locationId, a) {
-  db.prepare('INSERT INTO assessments (location_id, created_at, level, complete, payload) VALUES (?,?,?,?,?)')
-    .run(locationId, a.createdAt, a.level, a.complete ? 1 : 0, JSON.stringify(a));
+  db.prepare(`INSERT INTO assessment_latest (location_id, created_at, payload) VALUES (?,?,?)
+    ON CONFLICT(location_id) DO UPDATE SET created_at = excluded.created_at, payload = excluded.payload`)
+    .run(locationId, a.createdAt, JSON.stringify(a));
+  const last = db.prepare('SELECT created_at, payload FROM assessments WHERE location_id = ? ORDER BY id DESC LIMIT 1').get(locationId);
+  const due = !last || Date.parse(a.createdAt) - Date.parse(last.created_at) >= HISTORY_EVERY_MIN * 60e3 || hazardSig(parse(last.payload, {})) !== hazardSig(a);
+  if (due) db.prepare('INSERT INTO assessments (location_id, created_at, level, complete, payload) VALUES (?,?,?,?,?)')
+    .run(locationId, a.createdAt, a.level, a.complete ? 1 : 0, JSON.stringify(slim(a)));
 }
 export function latestAssessment(locationId) {
-  const r = db.prepare('SELECT payload FROM assessments WHERE location_id = ? ORDER BY id DESC LIMIT 1').get(locationId);
+  const r = db.prepare('SELECT payload FROM assessment_latest WHERE location_id = ?').get(locationId);
   return r ? parse(r.payload) : null;
+}
+
+// ---------- Prognose- und Messarchiv ----------
+export function archiveForecast(locationId, source, run, payload, { replace = false } = {}) {
+  db.prepare(`INSERT ${replace ? 'OR REPLACE' : 'OR IGNORE'} INTO forecast_archive (location_id, source, run, created_at, payload) VALUES (?,?,?,?,?)`)
+    .run(locationId, source, run, nowIso(), JSON.stringify(payload));
+}
+export function archiveObservations(locationId, rows) {
+  const up = db.prepare(`INSERT INTO obs_archive (location_id, time, updated_at, payload) VALUES (?,?,?,?)
+    ON CONFLICT(location_id, time) DO UPDATE SET updated_at = excluded.updated_at, payload = excluded.payload WHERE obs_archive.payload <> excluded.payload`);
+  for (const r of rows) up.run(locationId, r.time, nowIso(), JSON.stringify(r.payload));
+}
+export function archiveStats() {
+  const f = db.prepare('SELECT source, COUNT(*) AS n, MIN(run) AS first, MAX(run) AS last FROM forecast_archive GROUP BY source').all();
+  const o = db.prepare('SELECT COUNT(*) AS n, MIN(time) AS first, MAX(time) AS last FROM obs_archive').get();
+  return { forecasts: f, observations: o };
+}
+export function forecastArchive(locationId, source, sinceIso, untilIso = '9999') {
+  return db.prepare('SELECT run, payload FROM forecast_archive WHERE location_id = ? AND source = ? AND run >= ? AND run < ? ORDER BY run')
+    .all(locationId, source, sinceIso, untilIso).map((r) => ({ run: r.run, ...parse(r.payload, {}) }));
+}
+export function obsArchive(locationId, sinceIso, untilIso = '9999') {
+  return db.prepare('SELECT time, payload FROM obs_archive WHERE location_id = ? AND time >= ? AND time < ? ORDER BY time')
+    .all(locationId, sinceIso, untilIso).map((r) => ({ time: r.time, ...parse(r.payload, {}) }));
+}
+export function dbSize() {
+  const pages = db.prepare('PRAGMA page_count').get().page_count; const free = db.prepare('PRAGMA freelist_count').get().freelist_count;
+  const size = db.prepare('PRAGMA page_size').get().page_size;
+  return { bytes: pages * size, freeBytes: free * size };
 }
 export function assessmentHistory(locationId, hours = 72) {
   const since = new Date(Date.now() - hours * 3600e3).toISOString();
@@ -397,11 +485,19 @@ export function findWarning(id) {
 // ---------- Aufräumen ----------
 export function prune() {
   const d = (days) => new Date(Date.now() - days * 86400e3).toISOString();
+  // Rohdaten: kurzlebige Arten 1 Tag, Prognosen 3 Tage (dauerhaft relevante Werte stehen in den Archiven)
+  db.prepare(`DELETE FROM snapshots WHERE fetched_at < ? AND kind IN ('radar', 'region_radar', 'observations', 'warnings_meta', 'map_warnings', 'swsmos_probe')`).run(d(1));
   db.prepare('DELETE FROM snapshots WHERE fetched_at < ?').run(d(3));
-  db.prepare('DELETE FROM assessments WHERE created_at < ?').run(d(30));
+  db.prepare('DELETE FROM assessments WHERE created_at < ?').run(d(90));
   db.prepare('DELETE FROM news WHERE first_seen < ?').run(d(30));
   db.prepare('DELETE FROM notifications WHERE created_at < ?').run(d(180));
   db.prepare('DELETE FROM changes WHERE created_at < ?').run(d(365));
   db.prepare('DELETE FROM reports WHERE created_at < ?').run(d(180));
-  // Rückmeldungen werden NICHT gelöscht (Langzeitauswertung)
+  // Rückmeldungen, Prognose- und Messarchiv werden NICHT gelöscht (Langzeitauswertung)
+  // Freien Platz zurückgeben: nach der Umstellung bzw. wenn mehr als ein Viertel der Datei ungenutzt ist
+  const { bytes, freeBytes } = dbSize();
+  if (getMeta('vacuum_due') === '1' || (freeBytes > 8e6 && freeBytes > bytes / 4)) {
+    db.exec('VACUUM');
+    setMeta('vacuum_due', '0'); setMeta('last_vacuum', nowIso());
+  }
 }
