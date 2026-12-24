@@ -214,7 +214,7 @@ Die App pingt alle 5 Minuten. Sie sendet einen `/fail`-Ping mit Begründung, wen
 
 ```bash
 npm install
-npm test              # 68 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
+npm test              # 69 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
 npm run demo          # Dashboard mit SIMULIERTEN Daten (DEMO-Banner), ohne Internet
 DEMO_SCENARIO=ice npm run demo   # Szenarien: calm, snow, ice, night, outage; DEMO_FREE=1 = kostenloser Betrieb
 npm run check-sources # Live-Prüfung aller Quellen (siehe docs/produktivpruefung.md)

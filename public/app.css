@@ -67,7 +67,7 @@ svg { display: block; }
 .badge svg { width: 15px; height: 15px; }
 .glyph { width: 18px; height: 18px; flex: none; }
 .tag { display: inline-block; font-size: 13px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--card-2); color: var(--ink-3); white-space: nowrap; }
-.tag.warn { background: color-mix(in srgb, var(--lv-orange) 22%, transparent); color: var(--ink); }
+.tag.warn { background: color-mix(in srgb, var(--lv-orange) 22%, transparent); color: var(--ink); display: inline-block; padding: 2px 9px; border-left: 0; border-radius: 999px; }
 .tag.m { background: color-mix(in srgb, var(--ice) 18%, transparent); color: var(--ink); }
 
 /* ------------------------------------------------------------ Navigation (mobil unten, Desktop oben) */

@@ -127,3 +127,42 @@ test('SWSMOS: Verzeichnis, Katalog, nahe Stationen und Formatprobe (SIMULIERTE D
     assert.match(r.probe.head[0], /^STATION;ZEIT/);
   } finally { globalThis.fetch = realFetch; srv.close(); }
 });
+
+test('Auswertung: Prognose ↔ Messung, Frostnächte um 17 Uhr (SIMULIERTES Archiv)', async () => {
+  const { evaluate, localMs } = await import('../src/evaluation.js');
+  const LOC = 7; const H = 3600e3;
+  const now = localMs(2026, 11, 20, 12);
+  const start = now - 12 * 24 * H;
+  // simulierte Messung: Tagesgang, in den Nächten vom 15. und 17.12. Frost, sonst frostfrei
+  const temp = (t) => {
+    const local = new Date(t + 3600e3); const h = local.getUTCHours(); const day = new Date(t - 10 * 3600e3 + 3600e3).getUTCDate(); // Nacht 18–9 Uhr gehört zum Vortag
+    const cold = [15, 17].includes(day) ? -4 : 0;
+    return Math.round((3.5 + 3 * Math.cos(((h - 15) / 24) * 2 * Math.PI) + cold) * 10) / 10;
+  };
+  const rows = [];
+  for (let t = Math.floor(start / H) * H; t <= now; t += H) rows.push({ time: new Date(t).toISOString(), payload: { temp: temp(t), precip: 0, station: 'Braunschweig' } });
+  db.archiveObservations(LOC, rows);
+  // eigene Bewertung stündlich, 1 K zu warm; MOSMIX alle 6 h, 0,5 K zu kalt
+  for (let t = Math.floor(start / H) * H; t <= now; t += H) {
+    const times = Array.from({ length: 49 }, (_, i) => new Date(t + i * H).toISOString());
+    db.archiveForecast(LOC, 'app', new Date(t).toISOString(), { level: 'green', complete: true, hazards: [], series: compactSeries({ times, temp: times.map((x) => temp(Date.parse(x)) + 1) }, t, 48) }, { replace: true });
+    if (new Date(t).getUTCHours() % 6 === 3) db.archiveForecast(LOC, 'mosmix', new Date(t).toISOString(), { issued: new Date(t).toISOString(), ...compactSeries({ times, temp: times.map((x) => temp(Date.parse(x)) - 0.5) }, t, 48) });
+  }
+  const r = evaluate(LOC, { days: 10, now });
+  assert.equal(r.sources.app.leads['6–24 h'].bias, 1);
+  assert.equal(r.sources.app.leads['6–24 h'].mae, 1);
+  assert.equal(r.sources.mosmix.leads['0–6 h'].bias, -0.5);
+  assert.ok(r.sources.app.leads['24–48 h'].hours > 100);
+  assert.equal(r.sources.metno.runs, 0);
+  const n15 = r.nights.find((n) => n.date === '2026-12-15');
+  assert.ok(n15.measured.frostHours > 0);
+  assert.equal(n15.measured.station, 'Braunschweig');
+  assert.equal(n15.coverage, n15.hoursTotal);
+  assert.equal(n15.forecasts.mosmix.result, 'hit');
+  assert.ok(['hit', 'miss'].includes(n15.forecasts.app.result));
+  assert.ok(Date.parse(n15.forecasts.app.issued) <= localMs(2026, 11, 15, 17));
+  const n16 = r.nights.find((n) => n.date === '2026-12-16');
+  assert.equal(n16.measured.frostHours, 0);
+  assert.equal(n16.forecasts.app.result, 'none');
+  assert.equal(r.nights[0].date, '2026-12-19', 'neueste Nacht zuerst, laufende Nacht nicht');
+});

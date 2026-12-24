@@ -17,6 +17,7 @@ import { createAndSendReport } from './report.js';
 import * as monitor from './monitor.js';
 import { aiEnabled } from './sources/newsAi.js';
 import { appVersion, updateInfo, requestUpdate, requestCheck } from './update.js';
+import { evaluate } from './evaluation.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.pbf': 'application/x-protobuf' };
@@ -218,6 +219,11 @@ async function api(req, res, url) {
   if (p === '/api/history' && m === 'GET') return send(res, 200, { changes: db.listChanges({ limit: 150 }), notifications: db.listNotifications(100) });
   if (p === '/api/sources' && m === 'GET') return send(res, 200, sources());
   if (p === '/api/version' && m === 'GET') return send(res, 200, updateInfo());
+  if (p === '/api/evaluation' && m === 'GET') {
+    const id = Number(url.searchParams.get('location'));
+    if (!db.getLocation(id)) return send(res, 404, { error: 'Einsatzgebiet nicht gefunden' });
+    return send(res, 200, evaluate(id, { days: Number(url.searchParams.get('days')) || 30 }));
+  }
   if (p === '/api/map' && m === 'GET') return send(res, 200, mapData());
   if (p === '/api/reports' && m === 'GET') return send(res, 200, { reports: db.listReports(20) });
   if (p === '/api/feedback' && m === 'GET') return send(res, 200, { feedback: db.listFeedback(200), stats: db.feedbackStats(), outcomes: db.FEEDBACK_OUTCOMES });

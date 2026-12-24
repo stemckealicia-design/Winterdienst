@@ -1,7 +1,7 @@
 # Technische Bewertung: nächste Ausbaustufen (Stand 25.12.2026)
 
 Grundlage: Live-Betrieb seit 24.12.2026 (Hetzner CAX11), Auswertung der ersten Datensicherung, Recherche der Datenquellen.
-**Stand der Umsetzung (25.12.2026):** Punkt 0, 1 und 4 umgesetzt; Punkt 3 – Prognose- und Messarchiv laufen (Auswertungsansicht folgt); 2a – Abdeckungsprüfung SWSMOS läuft (Einbindung folgt nach Prüfung); eigene Open-Meteo-Instanz zurückgestellt. Alle Kostenangaben sind Richtwerte und vor einer Buchung zu prüfen.
+**Stand der Umsetzung (25.12.2026):** Punkt 0, 1 und 4 umgesetzt; Punkt 3 – Prognose- und Messarchiv laufen, automatische Auswertung im Verlauf (Lufttemperatur, Frostnächte; Glätte selbst nur per Rückmeldung); 2a – Abdeckungsprüfung SWSMOS läuft (Einbindung folgt nach Prüfung); eigene Open-Meteo-Instanz zurückgestellt. Alle Kostenangaben sind Richtwerte und vor einer Buchung zu prüfen.
 
 ## Übersicht
 

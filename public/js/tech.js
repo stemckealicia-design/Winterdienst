@@ -1,10 +1,50 @@
 // Technische Bereiche: Verlauf (inkl. Rückmeldungen und Berichte), Datenquellen und Einstellungen.
 // Bewusst nüchtern gehalten und nur über das Menü oben rechts erreichbar.
-import { $, $$, esc, api, n1, fDmHm, fWdHm, ago, LV, LEVELS, glyph, badge, HZ, KIND, adminToken } from './util.js';
+import { $, $$, esc, api, n1, fDmHm, fWdHm, fHour, fDay, ago, LV, LEVELS, glyph, badge, HZ, KIND, adminToken } from './util.js';
 
 const H = 3600e3;
 let S; let load; let pageHead; let warnIco;
 export function initTech(ctx) { ({ S, load, pageHead, warnIco } = ctx); }
+
+// ------------------------------------------------------------------ Auswertung Prognose ↔ Messung (aus dem Archiv)
+const EV_SRC = { app: 'Eigene Bewertung', mosmix: 'DWD MOSMIX', metno: 'MET Norway' };
+const EV_RES = {
+  hit: ['Frost erkannt', ''], none: ['frostfrei, korrekt', ''],
+  miss: ['Frost verpasst', 'warn'], false: ['Fehlalarm', 'm'],
+};
+const kTxt = (b) => (b === null || b === undefined ? '–' : b === 0 ? '±0 K' : `${b > 0 ? '+' : '−'}${n1(Math.abs(b))} K`);
+const pTxt = (v) => (v === null || v === undefined ? '–' : `${v} %`);
+function evalHTML(ev) {
+  const name = S.ov.locations.find((l) => l.id === S.sel)?.name || '';
+  const head = `<div class="sec-head"><h2>Prognose und Messung</h2><span class="mute">${esc(name)} · automatisch</span></div>`;
+  const note = '<p class="note">Automatisch geprüft wird nur, was die Messstation misst: Lufttemperatur in 2 m und Niederschlag. Ob es tatsächlich glatt war, zeigen nur die Rückmeldungen unten; Boden- und Fahrbahntemperatur misst die Station nicht.</p>';
+  if (!ev) return `<div class="sec">${head}<p class="empty">Auswertung derzeit nicht verfügbar.</p></div>`;
+  const nights = ev.nights.filter((n) => n.measured);
+  if (ev.observations.hours < 24 || !nights.length) return `<div class="sec">${head}<p class="empty">Das Archiv wird aufgebaut – erste Vergleiche nach etwa einem Tag, aussagekräftig nach einigen Frostnächten.</p>${note}</div>`;
+  const fc = (f) => (f ? `${n1(f.min)}\u00a0°C${f.frostStart ? ` · ab ${esc(fHour(Date.parse(f.frostStart)))}\u00a0Uhr` : ''}` : '<span class="dim">–</span>');
+  const rows = nights.slice(0, 10).map((n) => {
+    const m = n.measured; const a = n.forecasts.app; const mo = n.forecasts.mosmix;
+    const res = a?.result || mo?.result; const [rt, rc] = EV_RES[res] || ['–', ''];
+    const diff = (a || mo)?.startDiffH;
+    return `<tr><td data-l="Nacht"><b>${esc(fDay(n.date))}</b></td>
+      <td data-l="Gemessen">${m.frostHours ? `${n1(m.min)}\u00a0°C · Frost ab ${esc(fHour(Date.parse(m.frostStart)))}\u00a0Uhr (${m.frostHours}\u00a0h)` : `frostfrei, min. ${n1(m.min)}\u00a0°C`}${m.wetColdHours ? ' <span class="tag warn">Niederschlag bei ≤ 1 °C</span>' : ''}${n.coverage < n.hoursTotal * 0.7 ? ' <span class="tag">lückenhaft</span>' : ''}</td>
+      <td data-l="Eigene (17 Uhr)">${a ? `${badge(a.level)} ${fc(a)}` : '<span class="dim">–</span>'}</td>
+      <td data-l="MOSMIX (17 Uhr)">${fc(mo)}</td>
+      <td data-l="Ergebnis"><span class="tag ${rc}">${esc(rt)}</span>${diff ? `<div class="dim s">Beginn ${diff > 0 ? `${diff} h zu spät` : `${-diff} h zu früh`}</div>` : ''}</td></tr>`;
+  }).join('');
+  const srcRows = (lead) => Object.entries(ev.sources).filter(([, x]) => x.leads[lead]?.hours).map(([k, x]) => {
+    const l = x.leads[lead];
+    return `<tr><td>${esc(EV_SRC[k] || k)}</td><td class="n">${n1(l.mae)} K</td><td class="n">${esc(kTxt(l.bias))}</td><td class="n">${l.frostHours ? pTxt(l.frostDetected) : '–'}</td><td class="n">${pTxt(l.frostFalse)}</td><td class="n">${l.hours}</td></tr>`;
+  }).join('');
+  const tbl = (lead) => `<div class="scroll"><table><thead><tr><th>Quelle</th><th class="n">Ø Fehler</th><th class="n">Tendenz</th><th class="n">Frost erkannt</th><th class="n">Fehlalarm</th><th class="n">Std.</th></tr></thead><tbody>${srcRows(lead) || '<tr><td colspan="6" class="empty">Noch keine Werte.</td></tr>'}</tbody></table></div>`;
+  return `<div class="sec">${head}<div class="grid">
+    <div class="c7"><h3 class="sub-h">Nächte 18–9 Uhr: Prognose von 17 Uhr ↔ gemessen</h3>
+      <div class="scroll"><table class="stack"><thead><tr><th>Nacht</th><th>Gemessen</th><th>Eigene (17 Uhr)</th><th>MOSMIX (17 Uhr)</th><th>Ergebnis</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="c5"><h3 class="sub-h">Lufttemperatur, ${ev.days} Tage · 6–24 h im Voraus</h3>${tbl('6–24 h')}
+      <details class="more"><summary>Andere Vorlaufzeiten</summary><p class="dim s">0–6 h</p>${tbl('0–6 h')}<p class="dim s">24–48 h</p>${tbl('24–48 h')}</details>
+      <p class="note">Nächte: Frost = mindestens eine Stunde ≤ 0 °C gemessen. Tendenz: + Prognose zu warm, − zu kalt. Frost erkannt: Anteil der gemessenen Froststunden (≤ 0 °C), die vorhergesagt waren; Fehlalarm: vorhergesagte Froststunden ohne gemessenen Frost.</p></div>
+  </div>${note}</div>`;
+}
 
 // ------------------------------------------------------------------ Ansicht: Verlauf (inkl. Rückmeldungen, Berichte)
 const OUTCOME = { occurred: 'Gefahr eingetreten', not_occurred: 'Nicht eingetreten', earlier: 'Früher eingetreten', later: 'Später eingetreten', missed: 'Nicht erkannt' };
@@ -13,8 +53,9 @@ export async function vVerlauf() {
   const el = $('#v-verlauf');
   el.innerHTML = `<div class="wrap">${pageHead('Verlauf')}<p class="mute">Lade …</p></div>`;
   const locs = S.ov.locations.filter((l) => l.active);
-  const [fb, rp, ...dets] = await Promise.all([
+  const [fb, rp, ev, ...dets] = await Promise.all([
     api('/api/feedback').catch(() => null), api('/api/reports').catch(() => ({ reports: [] })),
+    S.sel ? api(`/api/evaluation?location=${S.sel}`).catch(() => null) : Promise.resolve(null),
     ...locs.map((l) => (l.id === S.sel && S.det ? Promise.resolve(S.det) : api(`/api/location/${l.id}`).catch(() => null))),
   ]);
   if (S.view !== 'verlauf') return;
@@ -38,6 +79,7 @@ export async function vVerlauf() {
     <div class="sec tight"><div class="strips">${locs.map((l, i) => strip(l, dets[i])).join('')}
       <div class="strip axis"><span></span><div>${days7.map((d) => `<i>${esc(new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', weekday: 'short' }).format(new Date(d)))}</i>`).join('')}</div></div></div>
       <p class="note">Blasse Abschnitte: Bewertung bei unvollständiger Datenlage.</p></div>
+    ${evalHTML(ev)}
     <div class="sec"><div class="grid">
       <div class="c7"><div class="sec-head"><h2>Prognosequalität bewerten</h2><span class="mute">vergangene Meldungen</span></div>
         ${canAdmin ? '' : '<p class="note">Zum Speichern von Rückmeldungen das Admin-Token unter „Einstellungen“ hinterlegen.</p>'}
