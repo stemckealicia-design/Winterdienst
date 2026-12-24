@@ -65,7 +65,7 @@ Fällt der Server vollständig aus oder wird er gelöscht, bleiben so Einsatzgeb
    - **Netzwerk:** öffentliche IPv4 und IPv6 aktiviert lassen
    - **SSH-Key:** erforderlich (die Anmeldung per Passwort ist abgeschaltet). Auf dem eigenen Rechner `ssh-keygen -t ed25519 -C winterdienst` ausführen, den Inhalt der Datei `~/.ssh/id_ed25519.pub` bei Hetzner unter *SSH-Key hinzufügen* einfügen. Die Datei ohne `.pub` (privater Schlüssel) bleibt auf dem Rechner und wird nie weitergegeben.
    - **Backups:** nicht nötig (die Sicherung außer Haus aus Schritt 3 deckt einen Totalausfall ab).
-   - **Cloud config:** den Inhalt von [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml) einfügen und darin **jede Stelle `HIER-EINTRAGEN`** ersetzen (fehlt ein Wert, bricht die Einrichtung mit einem Hinweis im Protokoll ab):
+   - **Cloud config:** den Inhalt von [`deploy/user-data.sh`](../deploy/user-data.sh) einfügen (ohne Einrückungen, unempfindlich beim Kopieren über Smartphone/Notizen; Alternative für den Rechner: [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml)) und darin **jede Stelle `HIER-EINTRAGEN`** ersetzen (fehlt ein Wert, bricht die Einrichtung mit einem Hinweis im Protokoll ab):
      - `DOMAIN=` die Adresse aus Schritt 2 (ohne `https://`)
      - `ADMIN_TOKEN=` ein eigenes, langes Passwort (mind. 16 Zeichen, nur Buchstaben, Ziffern, Bindestriche). Im Passwort-Manager notieren – es wird für die Anmeldung der Geräte gebraucht.
      - `HEALTHCHECK_PING_URL=` Ping-URL des Checks „Winterdienst“
