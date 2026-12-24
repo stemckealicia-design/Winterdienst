@@ -14,8 +14,11 @@ export function regionCenter(locs) {
 }
 
 // Ecken der Gitter-Bounding-Box aus dem GeoJSON-Polygon bestimmen (Reihenfolge der API nicht vorausgesetzt)
+// Akzeptiert Polygon ([[[lon,lat],…]]) ebenso wie eine einfache Punktliste ([[lon,lat],…]) – Bright Sky liefert je nach Version beides
 export function corners(geometry) {
-  const pts = (geometry?.coordinates?.[0] || []).slice(0, 4).map(([lon, lat]) => ({ lat, lon }));
+  let ring = geometry?.coordinates || [];
+  while (Array.isArray(ring?.[0]?.[0])) ring = ring[0];
+  const pts = (Array.isArray(ring?.[0]) ? ring : []).slice(0, 4).map(([lon, lat]) => ({ lat, lon }));
   if (pts.length < 4) return null;
   const byLat = [...pts].sort((a, b) => b.lat - a.lat);
   const [n1, n2] = byLat.slice(0, 2).sort((a, b) => a.lon - b.lon);

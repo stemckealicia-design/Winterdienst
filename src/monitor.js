@@ -101,13 +101,22 @@ export async function jobObservations() {
   });
 }
 
+// Datenstand des Radars = jüngstes gemessenes Bild (die Bildfolge enthält auch die Stunde davor und ca. 1–2 h Vorhersage)
+export function latestMeasured(frames = []) {
+  const run = frames.map((f) => Date.parse(String(f.source || '').split('::').pop())).filter(Number.isFinite);
+  if (run.length) return new Date(Math.max(...run)).toISOString();
+  const past = frames.filter((f) => Date.parse(f.time) <= Date.now());
+  return (past.at(-1) || frames[0])?.time;
+}
+
 export async function jobRadar() {
   await perLocation('radar', async (loc, done) => {
     const r = await fetchRadar(loc);
     db.saveSnapshot(loc.id, 'radar', r);
-    done(r.frames[0]?.time);
+    const measured = latestMeasured(r.frames);
+    done(measured);
     await reassess(loc, 'radar');
-    return r.frames[0]?.time;
+    return measured;
   });
 }
 
@@ -172,7 +181,7 @@ export async function jobRegionRadar() {
   try {
     const r = await fetchRegionRadar(locs);
     db.saveSnapshot(0, 'region_radar', r);
-    db.markSource('regionRadar', 0, true, { dataTime: r.frames.at(-1)?.time });
+    db.markSource('regionRadar', 0, true, { dataTime: latestMeasured(r.frames) });
   } catch (e) { db.markSource('regionRadar', 0, false, { error: e.message }); log('[regionRadar]', e.message); }
 }
 
