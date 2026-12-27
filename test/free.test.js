@@ -65,7 +65,8 @@ test('Kostenloser Betrieb: MOSMIX-KMZ + MET Norway, Eisregen erkannt, Sicherheit
   assert.equal(a.basis.independent, 1, 'MOSMIX zählt neben MET Norway (ECMWF) nicht als unabhängig');
   assert.equal(a.basis.rating, 'stark eingeschränkt');
   assert.ok(a.complete, 'vollständig im Sinne der Betriebsart (Warnungen + Hauptprognose aktuell)');
-  assert.ok(a.dataIssues.some((d) => /unabhängige Prognosequelle/.test(d)));
+  assert.ok(a.limits.some((d) => /unabhängige Prognosequelle/.test(d)), 'Einschränkung der Betriebsart als Datenbasis');
+  assert.ok(!a.dataIssues.some((d) => /unabhängige Prognosequelle/.test(d)), 'kein „Daten fehlen“ bei vollständigen Daten');
   assert.ok(sent.some((m) => /Eisregen/.test(m.text)), 'Meldung versandt');
   assert.equal(a.models.find((m) => m.model === 'mosmix').label, 'MOSMIX (DWD)');
 });

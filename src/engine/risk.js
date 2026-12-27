@@ -354,7 +354,9 @@ export function assess({ location, modelSeries = [], mosmix = null, current = nu
     missing: (expected || []).filter((e) => !famResults.some((f) => f.family === e)),
     rating: famIndep.length >= 3 ? 'voll' : famIndep.length === 2 ? 'eingeschränkt' : famIndep.length === 1 ? 'stark eingeschränkt' : 'keine Prognose',
   };
-  if (famIndep.length < 2 && families.length) dataIssues.push(`Nur ${famIndep.length} unabhängige Prognosequelle – kein Modellvergleich möglich`);
+  // Einschränkung der Betriebsart, kein Datenausfall: wird als Datenbasis angezeigt, nicht als „Daten fehlen“
+  const limits = [];
+  if (famIndep.length < 2 && families.length) limits.push(`Nur ${famIndep.length} unabhängige Prognosequelle – kein Modellvergleich möglich`);
   // Kritische Zeitfenster (≥ Orange) für die Zeitachse
   const windows = [
     ...hazards.filter((h) => levelIndex(h.level) >= 2).map((h) => ({ hazard: h.hazard, label: h.label, level: h.level, start: h.start, end: h.end || new Date(Date.parse(h.start) + H).toISOString(), kind: 'forecast' })),
@@ -365,7 +367,7 @@ export function assess({ location, modelSeries = [], mosmix = null, current = nu
     basis, windows,
     sun: sunSeries(now, 2, location.lat, location.lon),
     createdAt: new Date(now).toISOString(),
-    level, complete, dataIssues,
+    level, complete, dataIssues, limits,
     hazards: hazards.sort((a, b) => levelIndex(b.level) - levelIndex(a.level) || Date.parse(a.start) - Date.parse(b.start)),
     measured, nowcast, official,
     next, dangerStart,
