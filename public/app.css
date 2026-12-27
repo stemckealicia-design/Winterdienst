@@ -546,3 +546,6 @@ table.stack td::before { content: attr(data-l); position: absolute; left: 0; wid
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 @media (forced-colors: active) { .hr .bar.lv, .regbars i { forced-color-adjust: none; } }
 .src-note { margin-top: 8px; }
+
+/* Statusleiste (Uhrzeit, Akku) als Home-Bildschirm-App: Inhalt läuft beim Scrollen nicht mehr darunter durch */
+body::after { content: ""; position: fixed; z-index: 41; left: 0; right: 0; top: 0; height: env(safe-area-inset-top); background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); pointer-events: none; }
