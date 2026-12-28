@@ -142,6 +142,7 @@ Anmelden per SSH (`ssh root@<server-ip>`) oder über die *Konsole* in der Hetzne
 |---|---|
 | Neue Version sofort einspielen (ohne App) | `bash /opt/winterdienst/deploy/update.sh` |
 | Protokoll der Updates | `tail -50 /var/log/winterdienst-update.log` |
+| Protokoll Machbarkeitstest Open-Meteo | `tail -50 /var/log/winterdienst-omtest.log` |
 | Protokoll ansehen | `cd /opt/winterdienst && docker compose logs --tail 100 winterdienst` |
 | Protokoll der Ersteinrichtung | `cat /var/log/winterdienst-install.log` |
 | Live-Prüfung aller Quellen | `cd /opt/winterdienst && docker compose exec winterdienst npm run check-sources` |

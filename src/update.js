@@ -45,3 +45,19 @@ export function requestUpdate(sha) {
 }
 
 export function requestCheck() { writeAtomic('check-request', new Date().toISOString()); return { queued: true }; }
+
+// ---------- Machbarkeitstest eigene Open-Meteo-Instanz (deploy/openmeteo-test.py, vom Agenten gestartet)
+export function omTestInfo() {
+  const r = readJson('openmeteo-test.json');
+  const pending = existsSync(join(updateDir(), 'openmeteo-test-request'));
+  // „läuft“ länger als 90 min = abgebrochen (z. B. Neustart des Servers)
+  const running = r?.status === 'running' && Date.now() - Date.parse(r.startedAt) < 90 * 60e3;
+  return { result: r ? { ...r, ...(r.status === 'running' && !running ? { status: 'failed', error: 'Test wurde unterbrochen' } : {}) } : null, pending, running };
+}
+export function requestOmTest() {
+  if (!updateInfo().agent) throw Object.assign(new Error('Der Update-Agent ist auf dem Server noch nicht eingerichtet'), { status: 409 });
+  const t = omTestInfo();
+  if (t.running || t.pending) throw Object.assign(new Error('Der Test läuft bereits'), { status: 409 });
+  writeAtomic('openmeteo-test-request', new Date().toISOString());
+  return { queued: true };
+}

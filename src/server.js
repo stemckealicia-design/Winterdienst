@@ -16,7 +16,7 @@ import { sendTest } from './notify/notifier.js';
 import { createAndSendReport } from './report.js';
 import * as monitor from './monitor.js';
 import { aiEnabled } from './sources/newsAi.js';
-import { appVersion, updateInfo, requestUpdate, requestCheck } from './update.js';
+import { appVersion, updateInfo, requestUpdate, requestCheck, omTestInfo, requestOmTest } from './update.js';
 import { evaluate } from './evaluation.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -204,6 +204,7 @@ function sources() {
     plan: planInfo(), lastCheck: lastCheck(),
     stations: stationInfo(), archive: { ...db.archiveStats(), db: db.dbSize() },
     newsFilter: (() => { try { return JSON.parse(db.getMeta('news_filter') || 'null'); } catch { return null; } })(),
+    omTest: omTestInfo(),
     intervals, models: MODEL_CATALOG, families: FAMILY_LABEL,
     feeds: DEFAULT_FEEDS.map(({ id, name, kind, verified }) => ({ id, name, kind, verified: verified !== false })), roads: AUTOBAHN_ROADS,
   };
@@ -275,6 +276,7 @@ async function api(req, res, url) {
     if (p === '/api/admin/push/status' && m === 'POST') { const b = await readBody(req); return send(res, 200, { registered: !!(b.endpoint && db.hasPushSubscription(String(b.endpoint))) }); }
     if (p === '/api/admin/update' && m === 'POST') return send(res, 202, requestUpdate((await readBody(req)).sha));
     if (p === '/api/admin/update/check' && m === 'POST') return send(res, 202, requestCheck());
+    if (p === '/api/admin/openmeteo-test' && m === 'POST') return send(res, 202, requestOmTest());
     if (p === '/api/admin/backup' && m === 'GET') {
       // Sicherung zum Herunterladen (Kopie außerhalb des Servers). Enthält keine Geheimnisse aus .env.
       const tmp = join(tmpdir(), `wd-backup-${process.pid}-${Date.now()}.db`);

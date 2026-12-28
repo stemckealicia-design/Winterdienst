@@ -165,12 +165,77 @@ export async function vQuellen() {
       <div class="scroll"><table class="matrix"><thead><tr><th>Quelle</th><th>Prüfstatus</th>${locs.map((l) => `<th>${esc(l.name)}</th>`).join('')}</tr></thead><tbody>
       ${perLoc.map((src) => `<tr><td>${esc(SRC[src] || src)}</td><td>${ver(src)}</td>${locs.map((l) => `<td>${cell(src, l)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
     ${stationsHTML(s)}
+    ${omTestHTML(s)}
     <div class="sec"><div class="sec-head"><h2>Regionale Quellen und Nachrichten</h2></div>
       <div class="scroll"><table class="stack"><thead><tr><th>Quelle</th><th>Zustand</th><th>Letzter Erfolg</th><th class="n">Fehler in Folge</th><th>Letzter Fehler</th></tr></thead><tbody>
       ${glob.map((r) => `<tr><td data-l="Quelle">${esc(SRC[r.source] || s.feeds.find((f) => `news:${f.id}` === r.source)?.name || r.source)}</td><td data-l="Zustand">${r.stale ? '<span class="tag warn">veraltet</span>' : '<span class="tag">aktuell</span>'}</td><td data-l="Letzter Erfolg">${r.last_success ? esc(ago(r.last_success)) : 'nie'}</td><td class="n" data-l="Fehler in Folge">${r.consecutive_failures}</td><td class="s" data-l="Letzter Fehler">${esc(r.last_error || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Noch keine Abrufe.</td></tr>'}</tbody></table></div></div>
     <div class="sec"><details class="more"><summary>Modellkatalog</summary><div class="scroll"><table class="stack"><thead><tr><th>Modell</th><th>Anbieter</th><th>Familie</th><th>Auflösung</th><th>Reichweite</th></tr></thead><tbody>${Object.entries(s.models).map(([id, m]) => `<tr><td data-l="Modell">${esc(m.label)} <span class="dim">${esc(id)}</span></td><td data-l="Anbieter">${esc(m.provider)}</td><td data-l="Familie">${esc(s.families[m.family] || m.family)}</td><td data-l="Auflösung">${esc(m.res)}</td><td data-l="Reichweite">${esc(m.range)}</td></tr>`).join('')}</tbody></table></div></details>
       <p class="note">Quellen: Deutscher Wetterdienst (DWD Open Data, CC BY 4.0) – Warnungen, Messungen, Radar, MOSMIX; Bright Sky (brightsky.dev); MET Norway (CC BY 4.0); Open-Meteo.com (CC BY 4.0, gewerblich nur mit Schlüssel); Autobahn GmbH des Bundes; OpenStreetMap Nominatim (ODbL) für die Ortssuche; Nachrichten nur als Überschrift mit Link zur Originalquelle.</p></div>
   </div>`;
+  bindOmTest(el, s);
+}
+
+// Machbarkeitstest eigene Open-Meteo-Instanz (läuft auf dem Server, gestartet über den Update-Agenten)
+const MB = (v) => (v === null || v === undefined ? '–' : v >= 1000 ? `${n1(v / 1000, 1)} GB` : `${n1(v, 0)} MB`);
+function omVerdict(r, s) {
+  const x = r.summary; if (!x) return null;
+  const fams = new Set(Object.entries(x.completeness || {}).filter(([, c]) => c.tempPct >= 90).map(([m]) => s.models[m]?.family).filter(Boolean));
+  const bad = [];
+  if (x.errors) bad.push(`${x.errors} Abfrage${x.errors === 1 ? '' : 'n'} fehlgeschlagen`);
+  if (x.warmSecAvg > 10) bad.push(`Antwortzeit ${n1(x.warmSecAvg)} s (Ziel ≤ 10 s)`);
+  if (x.memPeakMB > 1200) bad.push(`Arbeitsspeicher ${MB(x.memPeakMB)} (Ziel ≤ 1,2 GB)`);
+  if (!x.appOk) bad.push('App antwortete während des Tests nicht immer');
+  if (fams.size < 3) bad.push(`nur ${fams.size} Modellfamilien mit vollständigen Daten`);
+  return { ok: !bad.length, fams: fams.size, bad };
+}
+function omTestHTML(s) {
+  const t = s.omTest; if (!t) return '';
+  const r = t.result; const canAdmin = !!adminToken() && S.ov.adminEnabled;
+  const btn = (label) => (canAdmin ? `<div><button class="btn small" id="om-start" type="button">${label}</button> <span class="msg" id="om-msg"></span></div>` : '<p class="note">Zum Starten das Admin-Token unter „Einstellungen“ hinterlegen.</p>');
+  const intro = '<p class="s">Prüft einmalig rund 35 Minuten lang, ob dein Server zusätzlich eine eigene Open-Meteo-Instanz betreiben kann – damit kämen weitere unabhängige Modelle (u. a. NOAA GFS, Météo-France, UK Met Office) kostenlos hinzu. Die Instanz ist auf 1 Prozessorkern und 1,5 GB Arbeitsspeicher begrenzt, die App läuft normal weiter; danach wird alles wieder entfernt. Keine Kosten.</p>';
+  let body;
+  if (t.pending) body = '<p><span class="tag">startet innerhalb einer Minute</span></p>';
+  else if (t.running) body = `<p><span class="tag m">läuft</span> ${esc(r.step || '')} · gestartet ${esc(ago(r.startedAt))}</p><p class="note">Ergebnis nach ca. 35 Minuten – die Seite aktualisiert sich selbst.</p>`;
+  else if (!r) body = intro + btn('Test starten');
+  else {
+    const x = r.summary || {}; const v = omVerdict(r, s);
+    const head = r.status === 'ok' && v
+      ? (v.ok ? `<p><span class="tag">geeignet</span> ${v.fams} unabhängige Modellfamilien vollständig, Server ausreichend</p>` : `<p><span class="tag warn">mit Einschränkungen</span> ${esc(v.bad.join(' · '))}</p>`)
+      : `<p><span class="tag warn">nicht abgeschlossen</span> ${esc(r.error || '')}</p>`;
+    const comp = Object.entries(x.completeness || {});
+    body = `${head}
+      ${r.summary ? `<dl class="kv"><dt>Antwortzeit</dt><dd>erste Abfrage ${n1(x.firstSec)} s · danach Ø ${n1(x.warmSecAvg)} s (max. ${n1(x.warmSecMax)} s)</dd>
+        <dt>Arbeitsspeicher</dt><dd>Spitze ${MB(x.memPeakMB)} · frei auf dem Server mind. ${MB(x.memAvailMinMB)}</dd>
+        <dt>Prozessor</dt><dd>Ø ${n1(x.cpuAvgPct)} % · Spitze ${n1(x.cpuPeakPct)} % eines Kerns</dd>
+        <dt>Speicherplatz</dt><dd>Programm ${MB(x.imageMB)} · Zwischenspeicher ${MB(x.cacheMB)}</dd>
+        <dt>Datenverkehr</dt><dd>${MB(x.netRxMB)} im Test${x.netRxPerDayMB !== null ? ` · laufend ca. ${MB(x.netRxPerDayMB)} pro Tag` : ''} (im Server-Tarif enthalten)</dd>
+        <dt>App währenddessen</dt><dd>${x.appOk ? `normal (Antwort max. ${n1(x.appSecMax, 2)} s)` : 'zeitweise nicht erreichbar'}</dd></dl>` : ''}
+      ${comp.length ? `<details class="more"><summary>Vollständigkeit je Modell (nächste 48 h)</summary><div class="scroll"><table><thead><tr><th>Modell</th><th>Familie</th><th class="n">Temperatur</th><th class="n">Niederschlag</th><th class="n">Variablen</th></tr></thead><tbody>
+        ${comp.map(([m, c]) => `<tr><td>${esc(s.models[m]?.label || m)}</td><td class="s">${esc(s.families[s.models[m]?.family] || '')}</td><td class="n">${c.tempPct} %</td><td class="n">${c.precipPct} %</td><td class="n">${c.varsWithData}/${r.config.variables}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+      <p class="note">Getestet ${esc(fDmHm(r.startedAt))} · ${r.rounds?.length || 0} von ${r.config?.rounds} Runden · Server ${esc(r.host?.arch || '')}, ${r.host?.cpus || '?'} Kerne. Eine dauerhafte Einbindung erfolgt erst nach deiner Entscheidung.</p>
+      ${btn('Erneut testen')}`;
+  }
+  return `<div class="sec" id="om-test"><div class="sec-head"><h2>Machbarkeitstest: eigene Open-Meteo-Instanz</h2><span class="mute">zusätzliche Wettermodelle</span></div>${body}</div>`;
+}
+let omPoll = null;
+function bindOmTest(el, s) {
+  clearTimeout(omPoll);
+  const t = s.omTest;
+  // Während der Test läuft nur diesen Kasten alle 30 s erneuern (Seite springt nicht)
+  if (t && (t.pending || t.running)) {
+    omPoll = setTimeout(async () => {
+      if (S.view !== 'quellen' || !$('#om-test', el)) return;
+      try { const n = await api('/api/sources'); $('#om-test', el).outerHTML = omTestHTML(n); bindOmTest(el, n); } catch { bindOmTest(el, s); }
+    }, 30e3);
+  }
+  $('#om-start', el)?.addEventListener('click', async (ev) => {
+    if (!confirm('Machbarkeitstest starten? Er läuft ca. 35 Minuten auf dem Server, die App bleibt währenddessen normal nutzbar.')) return;
+    ev.target.disabled = true; const m = $('#om-msg', el);
+    try {
+      await api('/api/admin/openmeteo-test', { method: 'POST' });
+      const n = await api('/api/sources'); $('#om-test', el).outerHTML = omTestHTML(n); bindOmTest(el, n);
+    } catch (e) { m.className = 'msg err'; m.textContent = e.message; ev.target.disabled = false; }
+  });
 }
 
 // Stationen je Einsatzgebiet, Prognosearchiv, Nachrichtenfilter

@@ -1,7 +1,7 @@
 # Technische Bewertung: nächste Ausbaustufen (Stand 25.12.2026)
 
 Grundlage: Live-Betrieb seit 24.12.2026 (Hetzner CAX11), Auswertung der ersten Datensicherung, Recherche der Datenquellen.
-**Stand der Umsetzung (25.12.2026):** Punkt 0, 1 und 4 umgesetzt; Punkt 3 – Prognose- und Messarchiv laufen, automatische Auswertung im Verlauf (Lufttemperatur, Frostnächte; Glätte selbst nur per Rückmeldung); 2a – Abdeckungsprüfung SWSMOS läuft (Einbindung folgt nach Prüfung); eigene Open-Meteo-Instanz zurückgestellt. Alle Kostenangaben sind Richtwerte und vor einer Buchung zu prüfen.
+**Stand der Umsetzung (25.12.2026):** Punkt 0, 1 und 4 umgesetzt; Punkt 3 – Prognose- und Messarchiv laufen, automatische Auswertung im Verlauf (Lufttemperatur, Frostnächte; Glätte selbst nur per Rückmeldung); 2a – Abdeckungsprüfung SWSMOS läuft (Einbindung folgt nach Prüfung); Machbarkeitstest eigene Open-Meteo-Instanz vorbereitet (Start in der App unter Datenquellen, siehe Punkt 2). Alle Kostenangaben sind Richtwerte und vor einer Buchung zu prüfen.
 
 ## Übersicht
 
@@ -62,6 +62,8 @@ Abhilfe (klein): Bewertung nur speichern, wenn sich etwas Relevantes geändert h
 - Echte Unabhängigkeit bringt nur **GFS/GEFS**. Damit stiege die Zahl unabhängiger Quellen auf 2 → Prognosesicherheit bis „mittel“. GFS ist für Braunschweig aber grob (≈ 25 km).
 - Aussagekräftiger als die Zahl der Modellfamilien ist ein **Ensemble** (GEFS, ECMWF ENS, ICON-D2-EPS): Es liefert direkt Wahrscheinlichkeiten, z. B. „70 % der Läufe < 0 °C ab 03 Uhr“.
 - Eigene GRIB-Verarbeitung (Dekodieren, Ausschneiden, Zeitreihen bilden) ist aufwendig und rechen-/speicherintensiv für den kleinen Server.
+
+**Machbarkeitstest (vorbereitet, 29.12.2026):** In der App unter *Datenquellen → Machbarkeitstest* startbar (Admin-Token). Der Update-Agent führt `deploy/openmeteo-test.py` einmalig aus (ca. 35 min): Open-Meteo-Abbild laden, Instanz begrenzt auf 1 CPU / 1,5 GB RAM nur lokal starten, Daten direkt aus dem offenen Bestand auf AWS lesen (2 GB Zwischenspeicher, kein Komplett-Download), sieben Runden mit genau der Abfrage der App. Gemessen: Antwortzeit, Vollständigkeit je Modell, Arbeitsspeicher, CPU, Datenverkehr, Speicherplatz, Verhalten der App. Danach wird alles entfernt. Bewertung „geeignet“: keine Fehler, Antwort Ø ≤ 10 s, ≤ 1,2 GB RAM, App unbeeinträchtigt, ≥ 3 Modellfamilien vollständig. Lizenz: Daten CC BY 4.0 (Quellenangabe Open-Meteo), Programm AGPL-3.0 (unverändert und nur intern genutzt).
 
 **Abkürzung – eigene Open-Meteo-Instanz (empfohlener Prüfpfad):**
 Open-Meteo veröffentlicht seine aufbereiteten Modelldaten offen auf AWS (Bucket `openmeteo`, Lizenz CC BY 4.0, stündlich aktualisiert) und bietet das Programm als Docker-Abbild an, das nur ausgewählte Modelle/Parameter herunterlädt („sync“). Darin enthalten sind u. a. ICON-D2/EU, GFS und ECMWF IFS/AIFS. Die App hat die Open-Meteo-Anbindung (Multi-Modell-Vergleich) bereits – sie müsste nur auf die eigene Instanz zeigen.

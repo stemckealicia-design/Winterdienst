@@ -166,3 +166,18 @@ test('Auswertung: Prognose ↔ Messung, Frostnächte um 17 Uhr (SIMULIERTES Arch
   assert.equal(n16.forecasts.app.result, 'none');
   assert.equal(r.nights[0].date, '2026-12-19', 'neueste Nacht zuerst, laufende Nacht nicht');
 });
+
+test('Machbarkeitstest Open-Meteo: Anforderung nur einmal, hängender Lauf gilt als unterbrochen', async () => {
+  const { omTestInfo, requestOmTest } = await import('../src/update.js');
+  const { rmSync } = await import('node:fs');
+  rmSync(join(updateDir(), 'openmeteo-test-request'), { force: true });
+  assert.equal(omTestInfo().result, null);
+  assert.deepEqual(requestOmTest(), { queued: true });
+  assert.ok(existsSync(join(updateDir(), 'openmeteo-test-request')));
+  assert.throws(() => requestOmTest(), /läuft bereits/);
+  rmSync(join(updateDir(), 'openmeteo-test-request'));
+  writeFileSync(join(updateDir(), 'openmeteo-test.json'), JSON.stringify({ status: 'running', startedAt: new Date(Date.now() - 3 * 3600e3).toISOString() }));
+  assert.equal(omTestInfo().running, false);
+  assert.equal(omTestInfo().result.status, 'failed');
+  assert.deepEqual(requestOmTest(), { queued: true });
+});

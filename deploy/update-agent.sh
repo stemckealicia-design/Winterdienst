@@ -14,6 +14,7 @@
 # Aufrufe:  bash deploy/update-agent.sh          automatisch (cron)
 #           bash deploy/update-agent.sh setup    einmalige Einrichtung (cron + Versionskennung)
 #           bash deploy/update-agent.sh now      neueste Version sofort installieren (Konsole)
+#  Außerdem startet er auf Anforderung aus der App den Machbarkeitstest Open-Meteo (deploy/openmeteo-test.py).
 #
 # Alles steckt in main(): bash liest die Funktion vollständig ein, bevor sie läuft – das Skript darf
 # sich deshalb während eines Updates selbst ersetzen.
@@ -62,6 +63,15 @@ CRON
           set_status attempt_result failed attempt_message "Ungültige Anforderung verworfen"
         fi
         check_available
+      elif [ -f "$U/openmeteo-test-request" ]; then
+        # Machbarkeitstest eigene Open-Meteo-Instanz (einmalig, ca. 30 min) – läuft eigenständig im
+        # Hintergrund mit eigener Sperre, damit Updates und Prüfungen nicht blockiert werden
+        rm -f "$U/openmeteo-test-request"
+        if flock -n /run/winterdienst-omtest.lock true; then
+          setsid flock -n /run/winterdienst-omtest.lock nice -n 10 python3 "$APP/deploy/openmeteo-test.py" \
+            >> /var/log/winterdienst-omtest.log 2>&1 9>&- < /dev/null &
+          log "Machbarkeitstest Open-Meteo gestartet"
+        fi
       elif [ -f "$U/check-request" ] || [ ! -f "$U/available.json" ] || [ -n "$(find "$U/available.json" -mmin +14 2>/dev/null)" ]; then
         rm -f "$U/check-request"
         check_available
