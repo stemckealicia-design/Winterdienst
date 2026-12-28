@@ -367,9 +367,15 @@ async function serveStatic(req, res, url) {
   try {
     const st = await stat(file);
     if (!st.isFile()) throw new Error();
-    const body = await readFile(file);
     const ext = extname(file);
-    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': path === '/sw.js' || ext === '.html' ? 'no-cache' : 'public, max-age=3600' });
+    // Programmteile (HTML, JS, CSS, Manifest) bei jedem Laden kurz gegenprüfen: nach einem Update sofort
+    // die neue Oberfläche, ohne erneuten Download, solange sich nichts geändert hat (304)
+    const code = ['.html', '.js', '.css', '.webmanifest'].includes(ext);
+    const etag = `"${(process.env.APP_COMMIT || 'dev').slice(0, 12)}-${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+    const head = { ...SECURITY_HEADERS, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': code ? 'no-cache' : 'public, max-age=3600', ETag: etag };
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }
+    const body = await readFile(file);
+    res.writeHead(200, head);
     res.end(body);
   } catch { send(res, 404, 'Nicht gefunden'); }
 }
