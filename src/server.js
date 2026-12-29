@@ -112,6 +112,8 @@ function planInfo() {
     limits.push('Keine Frostgrenze (Nullgradgrenze) und keine modellierte Straßenoberflächentemperatur; Boden = MOSMIX-5-cm-Temperatur (Näherung).');
     limits.push('MOSMIX gilt für die nächstgelegene DWD-Station, nicht exakt für den Ort.');
     if (plan.metNorway) limits.push('MET Norway nutzt in Deutschland ECMWF IFS – zählt mit MOSMIX nicht als unabhängige Bestätigung.');
+  } else if (plan.mode === 'selfhosted') {
+    limits.push('Fällt die eigene Open-Meteo-Instanz aus, rechnet die App automatisch nur mit MOSMIX und MET Norway weiter – die Datenbasis wird dann als eingeschränkt angezeigt.');
   } else if (plan.mode === 'noncommercial') {
     limits.push('Open-Meteo läuft OHNE Schlüssel – laut Lizenz nur für nicht-kommerzielle Tests zulässig.');
   }
@@ -121,7 +123,7 @@ function planInfo() {
     { id: 'radar', name: 'DWD-Radar RV mit Nowcast (Bright Sky)', licence: 'DWD Open Data, frei gewerblich nutzbar' },
     { id: 'mosmix', name: 'DWD MOSMIX_L (direkt, Ersatz Bright Sky)', licence: 'DWD Open Data, frei gewerblich nutzbar' },
     ...(plan.metNorway ? [{ id: 'metno', name: 'MET Norway Locationforecast', licence: 'CC BY 4.0, frei gewerblich nutzbar' }] : []),
-    ...(plan.openMeteo ? [{ id: 'models', name: `Open-Meteo Multi-Modell (${plan.mode === 'commercial' ? 'mit Schlüssel' : 'ohne Schlüssel – nur nicht-kommerziell'})`, licence: plan.mode === 'commercial' ? 'kostenpflichtiges Abo' : 'nur nicht-kommerziell' }] : []),
+    ...(plan.openMeteo ? [{ id: 'models', name: `Open-Meteo Multi-Modell (${{ selfhosted: 'eigene Instanz: ICON, ECMWF, GFS, Météo-France, UK Met Office', commercial: 'mit Schlüssel' }[plan.mode] || 'ohne Schlüssel – nur nicht-kommerziell'})`, licence: { selfhosted: 'Daten CC BY 4.0, frei gewerblich nutzbar, keine laufenden Kosten', commercial: 'kostenpflichtiges Abo' }[plan.mode] || 'nur nicht-kommerziell' }] : []),
   ];
   return { mode: plan.mode, primary: plan.primary, expectedFamilies: plan.expected, active, limits };
 }

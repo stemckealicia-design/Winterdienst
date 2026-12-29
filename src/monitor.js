@@ -34,7 +34,8 @@ export function sourcePlan() {
   const forecast = [openMeteo && 'models', 'mosmix', config.metNorway && 'metno'].filter(Boolean);
   return {
     mode: config.openMeteoMode, openMeteo, metNorway: config.metNorway,
-    primary: openMeteo ? 'models' : 'mosmix',
+    // Eigene Instanz: Modelle ergänzen die DWD-Prognose; fällt die Instanz aus, bleibt MOSMIX die Hauptquelle
+    primary: openMeteo && config.openMeteoMode !== 'selfhosted' ? 'models' : 'mosmix',
     forecast,
     sources: ['warnings', 'observations', 'radar', ...forecast],
     expected: [...families],

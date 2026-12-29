@@ -8,6 +8,9 @@ services:
         GIT_DATE: ${GIT_DATE:-}
     restart: unless-stopped
     env_file: .env
+    environment:
+      # Eigene Open-Meteo-Instanz (Dienst unten). Abschalten: in .env „OPEN_METEO_URL=“ (leer) eintragen
+      OPEN_METEO_URL: ${OPEN_METEO_URL-http://openmeteo:8080}
     volumes:
       - ./data:/data
     ports:
@@ -22,5 +25,24 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
     depends_on: [winterdienst]
+  # Eigene Open-Meteo-Instanz: zusätzliche Wettermodelle (DWD ICON, ECMWF, NOAA GFS, Météo-France, UK Met Office).
+  # Liest die offenen Modelldaten bei Bedarf aus dem öffentlichen Open-Meteo-Bestand (AWS Open Data, CC BY 4.0)
+  # und hält höchstens 2 GB zwischengespeichert. Nur intern erreichbar, begrenzt auf 1 Kern / 1,5 GB RAM.
+  # Machbarkeitstest 29.12.2026: Antwort Ø 0,8 s, Spitze 51 MB RAM, ca. 12 GB Datenverkehr/Tag (im Tarif enthalten).
+  openmeteo:
+    image: ghcr.io/open-meteo/open-meteo:latest
+    restart: unless-stopped
+    environment:
+      REMOTE_DATA_DIRECTORY: https://openmeteo.s3.amazonaws.com/data/
+      CACHE_SIZE: 2GB
+    volumes:
+      - openmeteo_data:/app/data
+    mem_limit: 1500m
+    memswap_limit: 1500m
+    cpus: 1
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
 volumes:
   caddy_data:
+  openmeteo_data:

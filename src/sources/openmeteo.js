@@ -1,6 +1,6 @@
 // Open-Meteo Forecast-API: mehrere unabhängige numerische Wettermodelle in einem Abruf.
 // Doku: https://open-meteo.com/en/docs
-// Gewerbliche Nutzung erfordert einen API-Schlüssel (customer-api.open-meteo.com).
+// Gewerbliche Nutzung: eigene Instanz (OPEN_METEO_URL) oder API-Schlüssel (customer-api.open-meteo.com).
 import { config } from '../config.js';
 import { fetchJson } from '../http.js';
 import { MODEL_CATALOG, DEFAULT_MODELS } from './models.js';
@@ -20,14 +20,15 @@ const KEY_MAP = {
 };
 
 export function buildUrl(loc, models = DEFAULT_MODELS) {
-  const host = config.openMeteoApiKey ? 'https://customer-api.open-meteo.com' : 'https://api.open-meteo.com';
+  const own = config.openMeteoUrl;
+  const host = own || (config.openMeteoApiKey ? 'https://customer-api.open-meteo.com' : 'https://api.open-meteo.com');
   const p = new URLSearchParams({
     latitude: String(loc.lat), longitude: String(loc.lon),
     hourly: HOURLY_VARS.join(','), models: models.join(','),
     timezone: 'GMT', timeformat: 'unixtime', past_days: '1', forecast_days: '7',
     wind_speed_unit: 'kmh',
   });
-  if (config.openMeteoApiKey) p.set('apikey', config.openMeteoApiKey);
+  if (config.openMeteoApiKey && !own) p.set('apikey', config.openMeteoApiKey);
   return `${host}/v1/forecast?${p}`;
 }
 
@@ -55,7 +56,8 @@ export function normalize(json, models = DEFAULT_MODELS) {
 }
 
 export async function fetchModels(loc, models = DEFAULT_MODELS) {
-  const json = await fetchJson(buildUrl(loc, models), { timeoutMs: 30000 });
+  // Eigene Instanz: nach einem Neustart lädt sie die Daten erst nach (erste Abfrage bis ca. 1 min)
+  const json = await fetchJson(buildUrl(loc, models), config.openMeteoUrl ? { timeoutMs: 90000, retries: 2 } : { timeoutMs: 30000 });
   if (json.error) throw new Error(`Open-Meteo: ${json.reason}`);
   const series = normalize(json, models);
   if (series.length === 0) throw new Error('Open-Meteo: kein Modell lieferte Daten');

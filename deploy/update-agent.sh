@@ -189,9 +189,15 @@ install_version() {
 
   # 3) Umschalten und prüfen
   set_status attempt_message "Neue Version startet, Funktionsprüfung …"
-  docker compose up -d >/dev/null 2>&1
+  docker compose up -d winterdienst caddy >/dev/null 2>&1
   git diff --quiet "$old" "$target" -- Caddyfile || docker compose restart caddy >/dev/null 2>&1
   if healthy "$target"; then
+    # Eigene Open-Meteo-Instanz (falls im Stand vorhanden) aktualisieren – ein Fehler hier betrifft die App nicht
+    if docker compose config --services 2>/dev/null | grep -qx openmeteo; then
+      set_status attempt_message "Wettermodell-Dienst wird aktualisiert …"
+      { docker compose pull -q openmeteo && docker compose up -d openmeteo; } >/dev/null 2>&1 \
+        && log "Open-Meteo-Instanz aktuell" || log "Open-Meteo-Instanz konnte nicht gestartet werden – App nutzt MOSMIX/MET Norway"
+    fi
     set_status attempt_result ok attempt_message "Installiert ($offsite)" success_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" success_sha "$target" success_subject "$subj" previous_sha "$old"
     docker image prune -f >/dev/null 2>&1
     log "Update erfolgreich"

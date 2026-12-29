@@ -631,7 +631,7 @@ function menuSheet() {
       <a href="#einstellungen">${ui('gear', 24)}<span>Einstellungen<small>Einsatzgebiete, Benachrichtigung, Schwellen</small></span><span class="go">${ui('chevRight', 20)}</span></a>
       <button type="button" data-theme-toggle>${ui('theme', 24)}<span>Darstellung: ${light ? 'hell' : 'dunkel'}<small>Umschalten auf ${light ? 'dunkel' : 'hell'}</small></span></button>
     </div>
-    <p class="menu-note">${esc(standText().t)}${a ? ` · Bewertung ${esc(ago(a.createdAt))}` : ''}${plan ? ` · ${plan.mode === 'off' ? 'Kostenloser Basisbetrieb' : plan.mode === 'commercial' ? 'Erweiterter Betrieb' : 'Testbetrieb'}` : ''}</p>`, 'Technik und Einstellungen');
+    <p class="menu-note">${esc(standText().t)}${a ? ` · Bewertung ${esc(ago(a.createdAt))}` : ''}${plan ? ` · ${plan.mode === 'off' ? 'Kostenloser Basisbetrieb' : plan.mode === 'noncommercial' ? 'Testbetrieb' : 'Erweiterter Betrieb'}` : ''}</p>`, 'Technik und Einstellungen');
 }
 
 // ------------------------------------------------------------------ Start

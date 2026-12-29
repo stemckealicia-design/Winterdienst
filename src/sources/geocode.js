@@ -37,5 +37,6 @@ export async function geocode(query) {
   const q = String(query || '').trim();
   if (!q) return [];
   const c = parseCoords(q); if (c) return [c];
-  return config.openMeteoMode === 'off' ? nominatim(q) : openMeteoGeocode(q);
+  // Ortssuche über Open-Meteo nur mit Schlüssel bzw. im Test – die eigene Instanz hat keine Ortssuche
+  return ['commercial', 'noncommercial'].includes(config.openMeteoMode) ? openMeteoGeocode(q) : nominatim(q);
 }

@@ -56,6 +56,7 @@ export function omTestInfo() {
 }
 export function requestOmTest() {
   if (!updateInfo().agent) throw Object.assign(new Error('Der Update-Agent ist auf dem Server noch nicht eingerichtet'), { status: 409 });
+  if (config.openMeteoMode === 'selfhosted') throw Object.assign(new Error('Die eigene Open-Meteo-Instanz läuft bereits dauerhaft'), { status: 409 });
   const t = omTestInfo();
   if (t.running || t.pending) throw Object.assign(new Error('Der Test läuft bereits'), { status: 409 });
   writeAtomic('openmeteo-test-request', new Date().toISOString());

@@ -16,7 +16,7 @@ Schlanke, selbst gehostete Webanwendung für einen gewerblichen Winterdienst (Sc
 
 | Bereich | Umsetzung |
 |---|---|
-| Wettermodelle | **Kostenloser Basisbetrieb (Standard):** DWD MOSMIX_L direkt vom DWD (inkl. 5-cm-Temperatur, gefrierender Regen, Schneewasseräquivalent) und MET Norway. Beide beruhen auf ICON/ECMWF und zählen zusammen als **eine** unabhängige Quelle – die Prognosesicherheit wird deshalb höchstens als „niedrig“ ausgewiesen. **Optionale Erweiterung** mit Open-Meteo-Schlüssel: fünf unabhängige Modellfamilien (DWD ICON, ECMWF, NOAA GFS, Météo-France, UK Met Office) |
+| Wettermodelle | **Kostenloser Basisbetrieb (Standard):** DWD MOSMIX_L direkt vom DWD (inkl. 5-cm-Temperatur, gefrierender Regen, Schneewasseräquivalent) und MET Norway. Beide beruhen auf ICON/ECMWF und zählen zusammen als **eine** unabhängige Quelle – die Prognosesicherheit wird deshalb höchstens als „niedrig“ ausgewiesen. **Erweiterter Betrieb (Standard seit 29.12.2026):** eigene Open-Meteo-Instanz auf dem Server (Dienst `openmeteo` in `docker-compose.yml`, kostenlos, Daten CC BY 4.0) mit fünf unabhängigen Modellfamilien (DWD ICON, ECMWF, NOAA GFS, Météo-France, UK Met Office) |
 | Messdaten | Nächstgelegene DWD-Station (10 min) und DWD-Radar mit 2-Stunden-Nowcast (5 min) |
 | Amtliche Warnungen | DWD-GeoServer-WFS auf Gemeindeebene (alle 5 min). Bright Sky (DWD-CAP) springt automatisch ein, wenn das WFS ausfällt |
 | Risikoengine | Regelbasiert und nachvollziehbar. Erkennt Schneefall, Eisregen, überfrierende Nässe, Reifglätte, Bodenfrost, Wiedergefrieren, Temperatursturz und Nulldurchgänge. Jede Stufe ist begründet und nennt Modellübereinstimmung und Sicherheit |
@@ -214,7 +214,7 @@ Die App pingt alle 5 Minuten. Sie sendet einen `/fail`-Ping mit Begründung, wen
 
 ```bash
 npm install
-npm test              # 70 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
+npm test              # 72 Tests: Risikoengine (SIMULIERTE Szenarien), Änderungen, Benachrichtigung, Nachtruhe, Berichte, Rückmeldungen, Parser, Neustart, Ende-zu-Ende
 npm run demo          # Dashboard mit SIMULIERTEN Daten (DEMO-Banner), ohne Internet
 DEMO_SCENARIO=ice npm run demo   # Szenarien: calm, snow, ice, night, outage; DEMO_FREE=1 = kostenloser Betrieb
 npm run check-sources # Live-Prüfung aller Quellen (siehe docs/produktivpruefung.md)

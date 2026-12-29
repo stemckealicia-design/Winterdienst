@@ -38,12 +38,15 @@ export const config = {
   healthcheckPingUrl: (env.HEALTHCHECK_PING_URL || '').replace(/\/$/, ''), // externer Totmann-Schalter
 
   // Datenquellen
-  openMeteoApiKey: env.OPEN_METEO_API_KEY || '', // Pflicht bei gewerblicher Nutzung (Open-Meteo-Lizenz)
+  openMeteoApiKey: env.OPEN_METEO_API_KEY || '', // Pflicht bei gewerblicher Nutzung der Open-Meteo-API
+  // Eigene Open-Meteo-Instanz auf dem Server (docker-compose-Dienst „openmeteo“, Daten CC BY 4.0, kostenlos)
+  openMeteoUrl: (env.OPEN_METEO_URL || '').replace(/\/$/, ''),
   // Betriebsart der Modellvergleichs-Erweiterung:
+  //   selfhosted    – eigene Open-Meteo-Instanz (gewerblich zulässig, keine laufenden Kosten)
   //   commercial    – Open-Meteo mit API-Schlüssel (gewerblich zulässig)
   //   noncommercial – freie Open-Meteo-API (NUR für nicht-kommerzielle Tests zulässig)
   //   off           – kostenloser Basisbetrieb ausschließlich mit DWD-Daten (Standard ohne Schlüssel)
-  openMeteoMode: env.OPEN_METEO_API_KEY ? 'commercial' : env.OPEN_METEO_NONCOMMERCIAL === '1' ? 'noncommercial' : 'off',
+  openMeteoMode: env.OPEN_METEO_URL ? 'selfhosted' : env.OPEN_METEO_API_KEY ? 'commercial' : env.OPEN_METEO_NONCOMMERCIAL === '1' ? 'noncommercial' : 'off',
   // MET Norway Locationforecast (frei, auch gewerblich, Quellenangabe + identifizierender User-Agent erforderlich)
   metNorway: env.ENABLE_MET_NORWAY !== '0',
   userAgent: env.HTTP_USER_AGENT || `winterdienst-wetterzentrale/1.1 (+${(env.BASE_URL || 'https://github.com').replace(/\/$/, '')})`,
