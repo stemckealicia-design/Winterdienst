@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 
 APP = os.environ.get('WD_APP', '/opt/winterdienst')
 OUT = os.path.join(APP, 'data/update/openmeteo-test.json')
-WORK = os.path.join(APP, 'data/openmeteo-test')
+VOLUME = 'wd-openmeteo-test'  # Docker-Volume: gehört dem Benutzer im Abbild (wie in der Open-Meteo-Anleitung)
 DB = os.path.join(APP, 'data/winterdienst.db')
 IMAGE = os.environ.get('WD_OM_IMAGE', 'ghcr.io/open-meteo/open-meteo:latest')
 NAME = 'wd-openmeteo-test'
@@ -77,9 +77,19 @@ def disk_free_gb(path):
     return round(shutil.disk_usage(path).free / 1e9, 1)
 
 
-def du_mb(path):
-    try: return round(int(run(['du', '-s', '--block-size=1', path], check=False).split()[0]) / 1e6, 1)
+def du_mb():
+    # tatsächlich belegter Platz des Zwischenspeichers (Datei ist spärlich angelegt)
+    try: return round(int(run(['docker', 'exec', NAME, 'du', '-s', '--block-size=1', '/app/data'], check=False).split()[0]) / 1e6, 1)
     except Exception: return None
+
+
+def logs():
+    p = subprocess.run(['docker', 'logs', '--tail', '8', NAME], capture_output=True, text=True, timeout=60)
+    return ' | '.join(x.strip() for x in (p.stdout + p.stderr).splitlines() if x.strip())[-400:] or 'keine Ausgabe'
+
+
+def running():
+    return run(['docker', 'inspect', '-f', '{{.State.Running}}', NAME], check=False).strip() == 'true'
 
 
 def size_mb(text):
@@ -187,7 +197,7 @@ def summarize():
 
 def cleanup():
     run(['docker', 'rm', '-f', NAME], check=False, timeout=120)
-    shutil.rmtree(WORK, ignore_errors=True)
+    run(['docker', 'volume', 'rm', '-f', VOLUME], check=False, timeout=120)
     run(['docker', 'rmi', IMAGE], check=False, timeout=300)
 
 
@@ -208,21 +218,24 @@ def main():
 
     step('Starte Testinstanz')
     run(['docker', 'rm', '-f', NAME], check=False)
-    shutil.rmtree(WORK, ignore_errors=True); os.makedirs(WORK)
+    run(['docker', 'volume', 'rm', '-f', VOLUME], check=False)
     run(['docker', 'run', '-d', '--name', NAME, '--memory', '1500m', '--memory-swap', '1500m', '--cpus', '1',
-         '-v', f'{WORK}:/app/data', '-e', 'REMOTE_DATA_DIRECTORY=https://openmeteo.s3.amazonaws.com/data/', '-e', 'CACHE_SIZE=2GB',
+         '-v', f'{VOLUME}:/app/data', '-e', 'REMOTE_DATA_DIRECTORY=https://openmeteo.s3.amazonaws.com/data/', '-e', 'CACHE_SIZE=2GB',
          '-p', f'127.0.0.1:{PORT}:8080', IMAGE])
-    for _ in range(60):
+    last = None
+    for _ in range(40):
+        time.sleep(5)
+        if not running(): raise RuntimeError('Testinstanz beendet sich: ' + logs())
         try:
             get(f'http://127.0.0.1:{PORT}/v1/forecast?latitude=52.27&longitude=10.52&hourly=temperature_2m&models=icon_d2', 60); break
-        except Exception: time.sleep(5)
+        except Exception as e: last = str(e)[:120]
     else:
-        raise RuntimeError('Testinstanz startet nicht: ' + run(['docker', 'logs', '--tail', '5', NAME], check=False)[-300:])
+        raise RuntimeError(f'Testinstanz antwortet nicht ({last}): ' + logs())
 
     for n in range(ROUNDS):
         step(f'Runde {n + 1} von {ROUNDS}')
         r = {'at': now(), 'queries': [query(l) for l in locs]}
-        r['stats'] = docker_stats(); r['cacheMB'] = du_mb(WORK); r['app'] = app_ok()
+        r['stats'] = docker_stats(); r['cacheMB'] = du_mb(); r['app'] = app_ok()
         state['rounds'].append(r); state['samples'].append(r['stats']); save()
         if n < ROUNDS - 1:
             end = time.monotonic() + INTERVAL
